@@ -96,13 +96,15 @@ fixes that are absent from OrcaSlicer are eligible for a focused port.
 | 2.9.2 | H2D mixed-nozzle-diameter expansion | `separate_candidate` | Same accounting and known-estimate constraints as the 2.9.1 multi-diameter mode. |
 | 2.9.2 | Decimal infill density and cross-part color penetration | `separate_candidate` | Potentially useful, but cross-part behavior must not silently alter Quack's existing `color_penetration_mode`, including `projected`. |
 | 2.9.2 | Split selected parts, per-move nozzle/filament preview and per-filament time | `existing_equivalent` | The tagged Orca/Quack tree already has split-to-object behavior and filament-time/toolpath infrastructure; GUI equivalence is reviewed after the merge. |
-| 2.9.2 | Binary STL files with zero normals misdetected as ASCII (Bambu PR 12963) | `separate_candidate` | Small, format-level bug fix selected for a regression-test-first port if Orca 2.5.3 still lacks it. |
-| 2.9.2 | STEP import initialization hang (Bambu PR 13103) | `separate_candidate` | Port only if the final Orca tree lacks an equivalent atomic initialization guard. |
+| 2.9.2 | Binary STL files with zero normals misdetected as ASCII (Bambu PR 12963) | `existing_equivalent` | Orca 2.5.3 already checks header facet count against file size in `deps_src/admesh/stlinit.cpp`; `tests/libslic3r/test_stl.cpp` covers an all-ASCII-range binary STL. |
+| 2.9.2 | STEP import initialization hang (Bambu PR 13103) | `existing_equivalent` | Orca 2.5.3 initializes `Step::m_stop_mesh` to false and resets it after a joined mesh task. |
 | 2.9.2 | Shared-layer instance placement (Bambu PR 12861) | `existing_equivalent` | Orca's stable line contains its own object-instance slicing correction; verify with targeted tests after merge. |
 | 2.9.2 | All-instance conflict checking (Bambu PR 12863) | `existing_equivalent` | Quack/Orca already iterate every instance and count total instances. |
 | 2.9.2 | Null-safe system certificate lookup (Bambu PR 12925) | `existing_equivalent` | Quack/Orca already guard missing environment variables on every platform. |
 | 2.9.2 | Tree-support hang in mixed-diameter mode (Bambu PR 13060) | `vendor_specific_not_ported` | The affected Bambu mode is not being ported in this maintenance sync. |
-| 2.9.2 | CLI shutdown, GTK multiline-field and other focused crash fixes | `separate_candidate` | Inspect against the merged Orca tree and port only reproducible missing behavior with a regression test. |
+| 2.9.2 | CLI backup-thread shutdown hang (Bambu PR 12875) | `ported` | The Windows-only static destructor now avoids waiting on a mutex held by a worker already terminated by `ExitProcess`; other platforms retain the normal join. |
+| 2.9.2 | wxGTK multiline-field use-after-free (Bambu PR 13063) | `ported` | A GTK-only `wxTextCtrl` subclass refreshes the text-layout cache after Freeze/Thaw buffer swaps; Windows and macOS keep the original control. |
+| 2.9.2 | Other focused crash fixes | `separate_candidate` | No further generic gap was identified in the reviewed release-note set. |
 | 2.9.2 | Remaining UI, device, profile and Bambu-service fixes | `vendor_specific_not_ported` | Either already covered by Orca's independent implementation or tied to Bambu-only products/services. |
 
 ## Validation and release boundary
@@ -113,3 +115,32 @@ physical fit, print quality, cloud acceptance or live Home Assistant behavior.
 Those remain explicit external gates. This sync requires review because it
 touches shared slicing, project, GUI and build paths; it is therefore not
 eligible for unattended merge or release publication.
+
+## Merge and compromise record
+
+The complete OrcaSlicer 2.5.3 tag is retained as the second parent of merge
+commit `d94db6ccda037993b84b07c3e4bbb5f8248b7cb0`. Sixteen conflicts occurred in
+the real merge; the predicted `build_orca.yml` conflict merged automatically.
+All 86 shared paths were enumerated after resolution and scanned for removed
+Quack contract symbols. The only matching removal was a local variable replaced
+by Orca's slot-name binding; HA isolation remains in the same path.
+
+Important conflict compromises are:
+
+- Orca's lifted-travel safety keeps the nozzle raised over detours while every
+  emitted segment still honors Quack's optional Wave Overhang travel speed.
+- Orca's wipe-tower collision check now includes only a tower that will really
+  print, while Quack's per-object prime towers remain excluded from the single
+  static-tower path.
+- Orca's project-compatible-printer preservation is applied after Quack verifies
+  an HA-managed filament against its saved baseline, so neither rule overwrites
+  the other.
+- Orca's preserved paint/filament assignments on a printer switch are combined
+  with Quack's previous-printer-aware HA/profile selection update.
+- Shared 3MF mesh offsets now follow component rotation and scale, while Quack's
+  grouped standard-3MF material dialog and relative-position preservation stay
+  authoritative.
+- Quack's release workflow, README, executable names, installer associations,
+  upgrade GUID and version namespace remain fork-specific. Orca's optional KMS
+  signing hook is retained but activates only when its explicit environment key
+  exists.

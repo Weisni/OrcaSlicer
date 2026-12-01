@@ -9650,6 +9650,15 @@ private:
     }
 
     ~_BBS_Backup_Manager() {
+#ifdef _WIN32
+        // This static destructor may run after ExitProcess has terminated the worker thread.
+        // If that thread died while holding the mutex, push_task() would wait forever.
+        if (!m_mutex.try_lock()) {
+            m_thread.detach();
+            return;
+        }
+        m_mutex.unlock();
+#endif
         push_task({Exit});
         m_thread.join();
     }
