@@ -86,6 +86,9 @@ separate maintainers and release channels.
   keep mixed-nozzle-diameter printing as a separately reviewed candidate.
 - [ ] Run targeted regressions, complete native tests and a capped-parallel
   Windows x64 build before release qualification.
+- [ ] Decide whether to backport the reviewed post-2.5.3 Orca `main` candidates,
+  preferably the platform guards and G-code correctness fixes in a separate PR,
+  or wait for the next official maintenance release.
 
 See the [pinned sync audit](docs/upstream/orca-2.5.3-bambu-2.9.2-sync.md) and
 [2.5.27 release notes](docs/releases/2.5.27.md).

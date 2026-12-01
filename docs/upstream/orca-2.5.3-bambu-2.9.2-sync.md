@@ -18,6 +18,7 @@ instead of being inferred from a clean merge.
 | OrcaSlicer | `v2.5.3` | `40c05129f566f3aef354ef4f9a6b3761fc678365` | 2026-11-28 | Integration target |
 | Bambu Studio | `v02.09.01.70` | `56a57d00a591360cf41bf21383915ee5bf357be5` | 2026-11-03 | Comparison baseline |
 | Bambu Studio | `v02.09.02.62` | `23a33758933e712c6041e1f8f135f7d6b50004aa` | 2026-11-24 | Comparison target |
+| OrcaSlicer | `main` | `528f6c8f1a4ff949ca3cce6e7f9da8606f299edd` | 2026-12-01 audit snapshot | Unreleased candidate review only |
 
 The audit found no open QuackSlicer pull request that had to be handled before
 this integration. The common ancestor of QuackSlicer and OrcaSlicer 2.5.3 is
@@ -106,6 +107,26 @@ fixes that are absent from OrcaSlicer are eligible for a focused port.
 | 2.9.2 | wxGTK multiline-field use-after-free (Bambu PR 13063) | `ported` | A GTK-only `wxTextCtrl` subclass refreshes the text-layout cache after Freeze/Thaw buffer swaps; Windows and macOS keep the original control. |
 | 2.9.2 | Other focused crash fixes | `separate_candidate` | No further generic gap was identified in the reviewed release-note set. |
 | 2.9.2 | Remaining UI, device, profile and Bambu-service fixes | `vendor_specific_not_ported` | Either already covered by Orca's independent implementation or tied to Bambu-only products/services. |
+
+## Unreleased OrcaSlicer main candidates
+
+The official 2.5.3 tag and current `main` have diverged since their common
+ancestor, so a raw tag-to-main commit count is not a release delta. The
+following post-release-date clusters were reviewed at the pinned `main` commit.
+They are deliberately not part of this stable-release sync and require an
+explicit decision before a separately tested integration:
+
+| Candidate | Representative commits | Assessment |
+| --- | --- | --- |
+| G-code positioning, fan-marker, Hilbert retraction and multi-plate prime-tower corrections | `021c6d6e22`, `5f6f61c179`, `51cfff89c6`, `f564ce39c4`, `7ad819a2fa` | High-value correctness work. Likely stable as a cluster, but it intersects Quack preheat, dispatch and accounting paths and should be backported together with its tests. |
+| Tree/normal support expansion and regeneration corrections | `122a46c9d7`, `1c4f5a515b`, `3b9face0f6`, `5abe532d67`, `0895cd8048` | Relevant to Quack's support-interface fixes. Integrate only after output comparisons for normal and organic supports. |
+| Mirrored-part paint, boolean, split-modifier and scaled-paste preservation | `7aa23c6928`, `2aeb1488bd`, `ae92e7d071`, `f157d89350`, `cafe08aa1b` | Useful project-editing preservation with a moderate 3MF/undo regression surface. A focused backport is preferable to following `main`. |
+| Assembly View improvements and customizable Prepare toolbar/gizmo bar | `2f251bc9d8`, `eb790b0a09` | Interesting user-facing features, but larger GUI changes and not maintenance fixes. Candidate for a dedicated feature PR after cross-platform layout review. |
+| Large-STL, UTF-16 app-path and shutdown/crash guards | `e557ef6a71`, `8da14859ac`, `5cdf5bf8fa`, `039b8c4ed9` | Small, important platform fixes. Good candidates for an early focused maintenance backport if no 2.5.4 release supersedes them. |
+
+The default recommendation is to wait briefly for the next official Orca
+maintenance release. If an early backport is requested, start with the platform
+guards and G-code correctness cluster, not the larger GUI features.
 
 ## Validation and release boundary
 
