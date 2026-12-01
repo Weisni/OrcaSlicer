@@ -35,6 +35,7 @@
 #include <string>
 #include <vector>
 #include <map>
+#include <memory>
 #include <utility>
 #include <cstddef>
 #include <cassert>
@@ -1162,8 +1163,14 @@ protected:
                 m_keys.emplace_back(kvp.first);
                 const ConfigOptionDef *def = defs->get(kvp.first);
                 assert(def != nullptr);
-                if (def->default_value)
-                    opt->set(def->default_value.get());
+                if (def->default_value) {
+                    if (def->default_value->type() == coEnums) {
+                        // Enum list defaults are built without a keys map; set() adopts the one create_default_option() adds.
+                        std::unique_ptr<ConfigOption> default_option(def->create_default_option());
+                        opt->set(default_option.get());
+                    } else
+                        opt->set(def->default_value.get());
+                }
             }
         }
 
@@ -2630,7 +2637,10 @@ private:
 bool is_XL_printer(const DynamicPrintConfig &cfg);
 bool is_XL_printer(const PrintConfig &cfg);
 
-Polygon get_shared_poly(const std::vector<Pointfs>& extruder_polys);
+// The area every extruder can reach: the whole bed when no extruder has an area of its own, and empty
+// when the extruder areas do not overlap.
+Polygon get_shared_poly(const std::vector<Pointfs>& extruder_polys, const Pointfs& bed);
+// The bed to place objects on. With use_share it is the shared area, or the whole bed when there is none.
 Points get_bed_shape(const DynamicPrintConfig &cfg, bool use_share = true);
 Points get_bed_shape(const PrintConfig &cfg, bool use_share = false);
 Points get_bed_shape(const SLAPrinterConfig &cfg);
@@ -2856,6 +2866,21 @@ std::optional<Vec2f> get_sequential_wipe_tower_position(const ConfigOptionString
 void set_sequential_wipe_tower_position(ConfigOptionStrings &positions, int plate_idx,
                                         size_t instance_id, const Vec2f &position);
 double nozzle_diameter_for_filament(const PrintConfig& config, int filament_id, bool is_bbl_printer);
+
+// physical_extruder_map has one entry per LOGICAL extruder -- the index space of
+// nozzle_diameter -- with each value a physical extruder index. It is NOT derivable from
+// printer_extruder_id, which is indexed by variant slot (one entry per extruder+variant pair):
+// an X1 Carbon has one nozzle and printer_extruder_id {1,1}, an H2D two nozzles and {1,1,2,2,2}.
+//
+// The setting belongs to every printer, not only IMEX ones: the single-element default is what
+// any multi-nozzle profile that never sets it (a Snapmaker U1, say) carries, so reading it raw by
+// logical extruder runs past its end. GUI and device-side readers go through this helper (or its
+// PresetBundle overload in PresetBundle.hpp); the non-IMEX G-code paths read the raw value on
+// purpose (see the is_imex gate in PrintApply.cpp).
+//
+// A profile has authored a map only when its length matches nozzle_count; otherwise the identity
+// is returned, the default upstream's printer sync starts from before it applies an authored map.
+ConfigOptionInts effective_physical_extruder_map(const ConfigOptionInts* explicit_pem, int nozzle_count);
 
 } // namespace Slic3r
 
