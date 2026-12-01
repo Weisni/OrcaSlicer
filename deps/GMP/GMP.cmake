@@ -1,7 +1,7 @@
 
 set(_srcdir ${CMAKE_CURRENT_LIST_DIR}/gmp)
 
-if (IN_GIT_REPO)
+if (BINARY_DIR_IN_GIT_REPO)
     set(GMP_DIRECTORY_FLAG --directory ${BINARY_DIR_REL}/dep_GMP-prefix/src/dep_GMP)
 endif ()
 
