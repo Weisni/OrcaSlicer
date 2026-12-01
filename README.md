@@ -80,14 +80,15 @@ separate maintainers and release channels.
   releases and Bambu Studio 2.9.1/2.9.2 with exact commits.
 - [x] Confirm that no open QuackSlicer pull request precedes the sync and audit
   the 86 shared paths plus 17 predicted merge conflicts.
-- [ ] Merge the complete official OrcaSlicer 2.5.3 tag while preserving Quack
+- [x] Merge the complete official OrcaSlicer 2.5.3 tag while preserving Quack
   branding, Home Assistant lifecycle/accounting and custom slicing behavior.
-- [ ] Port only independently verified Bambu fixes that OrcaSlicer still lacks;
+- [x] Port only independently verified Bambu fixes that OrcaSlicer still lacks;
   keep mixed-nozzle-diameter printing as a separately reviewed candidate.
 - [ ] Run targeted regressions, complete native tests and a capped-parallel
   Windows x64 build before release qualification.
 
-See the [pinned sync audit](docs/upstream/orca-2.5.3-bambu-2.9.2-sync.md).
+See the [pinned sync audit](docs/upstream/orca-2.5.3-bambu-2.9.2-sync.md) and
+[2.5.27 release notes](docs/releases/2.5.27.md).
 
 ### QuackSlicer 2.5.26
 
