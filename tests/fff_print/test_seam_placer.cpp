@@ -1587,4 +1587,3 @@ TEST_CASE("Staggered inner seam stays next to a seam on a hairpin corner", "[Sea
     // Staggering moves the inner seam about a line width along the wall, never around the loop at random.
     CHECK_THAT((unscale(placed.first_point()) - unscale(tip)).norm(), Catch::Matchers::WithinAbs(0.0, 1.0));
 }
-

@@ -5,7 +5,7 @@ index 6f63781..97a20d3 100644
 @@ -223,10 +223,16 @@ private:
        return false;
      }
- 
+
 -    // Select the correct pcurve of the seam-edge.
 -    const gp_Pnt2d& aFPntOfPC1 = aPC1->Value(aPC1->FirstParameter());
 -

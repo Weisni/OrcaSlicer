@@ -155,4 +155,3 @@ TEST_CASE("Mirrored mesh features retain their orientation", "[Measure]")
         }
     }
 }
-
