@@ -2,10 +2,7 @@ diff --git a/src/ModelingAlgorithms/TKMesh/BRepMesh/BRepMesh_ModelPreProcessor.c
 index 6f63781..97a20d3 100644
 --- a/src/ModelingAlgorithms/TKMesh/BRepMesh/BRepMesh_ModelPreProcessor.cxx
 +++ b/src/ModelingAlgorithms/TKMesh/BRepMesh/BRepMesh_ModelPreProcessor.cxx
-@@ -223,10 +223,16 @@ private:
-       return false;
-     }
- 
+@@ -226,7 +226,13 @@ private:
 -    // Select the correct pcurve of the seam-edge.
 -    const gp_Pnt2d& aFPntOfPC1 = aPC1->Value(aPC1->FirstParameter());
 -
