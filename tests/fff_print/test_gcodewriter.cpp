@@ -2125,6 +2125,8 @@ TEST_CASE("Explicit wave travel speed survives coordinate remapping", "[GCodeWri
     });
     REQUIRE_FALSE(feeds.empty());
     CHECK_THAT(feeds.back(), Catch::Matchers::WithinAbs(speed_mm_s * 60., 1e-6));
+}
+
 // Counts the travels (no E) that move in X or Y while lowering Z: each drags the nozzle down over the print.
 static int count_descending_travels(const std::string &gcode)
 {
