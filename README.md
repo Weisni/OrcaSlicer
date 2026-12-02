@@ -84,6 +84,9 @@ separate maintainers and release channels.
   branding, Home Assistant lifecycle/accounting and custom slicing behavior.
 - [x] Port only independently verified Bambu fixes that OrcaSlicer still lacks;
   keep mixed-nozzle-diameter printing as a separately reviewed candidate.
+- [x] Remove the duplicate 3MF import checks that blocked the candidate build
+  while retaining the separate standard-3MF color and placement workflow.
+- [ ] Build and verify the portable Windows x64 test package from PR #26.
 - [ ] Run targeted regressions, complete native tests and a capped-parallel
   Windows x64 build before release qualification.
 - [ ] Decide whether to backport the reviewed post-2.5.3 Orca `main` candidates,
