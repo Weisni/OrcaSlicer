@@ -10216,6 +10216,8 @@ std::vector<size_t> Plater::priv::load_files(const std::vector<fs::path>& input_
                         }
                     }
 
+                    // Published 3MFs intentionally omit the Orca tag but carry an authored settings payload.
+                    const bool is_standard_3mf = en_3mf_file_type == En3mfType::From_Other && !published_config.published;
                     std::string import_project_action = wxGetApp().app_config->get("import_project_action");
                     LoadType load_type;
                     if (import_project_action.empty())
@@ -10333,7 +10335,7 @@ std::vector<size_t> Plater::priv::load_files(const std::vector<fs::path>& input_
                     }
                     else if (en_3mf_file_type == En3mfType::From_Other) {
                         // Standard 3MF colors are assigned separately; keep the active project presets.
-                        if (load_config)
+                        if (load_config && (is_standard_3mf || config_loaded.empty()))
                             skip_project_config(wxString());
                     }
 
@@ -10342,7 +10344,7 @@ std::vector<size_t> Plater::priv::load_files(const std::vector<fs::path>& input_
                     // Standard 3MF colors are mapped by ObjColorDialog below; adding their raw
                     // property IDs here would mutate the filament list before the user decides.
                     if (en_3mf_file_type == En3mfType::From_Prusa ||
-                        (en_3mf_file_type != En3mfType::From_Other && load_model && !load_config)) {
+                        (!is_standard_3mf && load_model && !load_config)) {
                         std::set<int> extruderIds;
                         for (ModelObject *o : model.objects) {
                             if (o->config.option("extruder")) extruderIds.insert(o->config.extruder());
@@ -10365,7 +10367,7 @@ std::vector<size_t> Plater::priv::load_files(const std::vector<fs::path>& input_
                         wxGetApp().get_tab(Preset::TYPE_PRINT)->update();
                     }
 
-                    if (load_model && en_3mf_file_type == En3mfType::From_Other) {
+                    if (load_model && is_standard_3mf) {
                         preserve_standard_3mf_positions = true;
                         for (ModelObject *model_object : model.objects) {
                             model_object->config.reset();
@@ -10376,7 +10378,7 @@ std::vector<size_t> Plater::priv::load_files(const std::vector<fs::path>& input_
                         }
                     }
 
-                    if (load_model && en_3mf_file_type == En3mfType::From_Other && !skip_standard_3mf_color_mapping &&
+                    if (load_model && is_standard_3mf && !skip_standard_3mf_color_mapping &&
                         !color_group_map.empty() && !volume_color_data.empty()) {
                         ObjDialogInOut color_dialog_in_out;
                         if (extract_colors_to_obj_dialog(&model, color_group_map, volume_color_data, color_dialog_in_out)) {
