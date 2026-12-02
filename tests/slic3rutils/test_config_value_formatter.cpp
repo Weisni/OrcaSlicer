@@ -54,6 +54,8 @@ TEST_CASE("Nullable nozzle fields broadcast their raw value without changing the
     CHECK(boost::any_cast<unsigned char>(ConfigOptionsGroup::get_config_value(config, "filament_retract_when_changing_layer", 1)) == value);
     CHECK(boost::any_cast<unsigned char>(ConfigOptionsGroup::get_config_value2(config, "filament_retract_when_changing_layer", 1)) == value);
     CHECK(config.opt_serialize("filament_retract_when_changing_layer") == before);
+}
+
 TEST_CASE("A serialized list read without an index reads as the settings tab shows it", "[ConfigValueFormatter]")
 {
     DynamicPrintConfig config;
