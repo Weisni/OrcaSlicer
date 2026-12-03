@@ -22541,12 +22541,11 @@ void Plater::print_job_finished(wxCommandEvent &evt)
     if (!selected || selected->get_dev_id() != dev_id || selected->connection_type() != "lan")
         dev->set_selected_machine(dev_id);
     p->main_frame->request_select_tab(TAB_ID_MONITOR);
-    // Selects the status page on a built Device tab; one built by the switch starts there.
-    MonitorPanel* curr_monitor = MonitorPanel::if_built();
-    if (curr_monitor) {
-        curr_monitor->get_tabpanel()->ChangeSelection(MonitorPanel::PrinterTab::PT_STATUS);
-        curr_monitor->get_status_panel()->get_media_play_ctrl()->request_play_after_print(dev_id);
-    }
+    // The queued tab selection may build the Device tab for the first time.
+    MonitorPanel::when_built([dev_id](MonitorPanel& monitor) {
+        monitor.get_tabpanel()->ChangeSelection(MonitorPanel::PrinterTab::PT_STATUS);
+        monitor.get_status_panel()->get_media_play_ctrl()->request_play_after_print(dev_id);
+    });
 }
 
 void Plater::send_job_finished(wxCommandEvent& evt)

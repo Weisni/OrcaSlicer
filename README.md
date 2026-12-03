@@ -91,6 +91,8 @@ separate maintainers and release channels.
 - [x] Keep each valid HA roll mapped in the print dialog when another roll
   is unmounted or unresolved. Support manual external changes with explicit
   HA roll bindings and planned consumption per roll on confirmed completion.
+- [x] Start the selected printer's camera after print submission once its
+  Device status page and camera are ready, including on the first Device visit.
 - [ ] Validate an end-to-end manual external print on the paired P2S with
   Quack Materials 0.13.3 and check the resulting stock movements in HA.
 - [ ] Build and verify the portable Windows x64 test package from PR #26.

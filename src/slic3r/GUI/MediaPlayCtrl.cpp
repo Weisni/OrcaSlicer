@@ -251,21 +251,22 @@ void MediaPlayCtrl::SetMachineObject(MachineObject* obj)
                                        mode == CameraStreamMode::http_snapshot || mode == CameraStreamMode::rtsp;
     const bool uses_webrtc = mode == CameraStreamMode::webrtc;
     const std::string machine = obj ? obj->get_dev_id() : "";
-    bool changed = false;
+    bool source_changed = false;
+    m_device_busy = false;
 
     if (uses_local_camera_url) {
         auto agent = wxGetApp().getAgent();
         std::string url = agent ? agent->get_local_camera_stream_url() : "";
         m_camera_exists = !url.empty();
         Enable(obj && m_camera_exists);
-        changed = machine != m_machine || url != m_agent_camera_url;
+        source_changed = machine != m_machine || url != m_agent_camera_url;
         m_agent_camera_url = url;
         m_url = from_u8(url);
     } else if (uses_webrtc) {
         m_camera_exists = obj != nullptr;
         Enable(obj != nullptr);
-        changed = machine != m_machine;
-        BOOST_LOG_TRIVIAL(info) << "MediaPlayCtrl::SetMachineObject webrtc: changed=" << changed
+        source_changed = machine != m_machine;
+        BOOST_LOG_TRIVIAL(info) << "MediaPlayCtrl::SetMachineObject webrtc: changed=" << source_changed
                                 << " last_state=" << m_last_state << " web_user_stopped=" << m_web_user_stopped;
         m_url.clear();
         m_agent_camera_url.clear();
@@ -294,47 +295,38 @@ void MediaPlayCtrl::SetMachineObject(MachineObject* obj)
             m_dev_ver.clear();
             m_tutk_state.clear();
             m_remote_proto = 0;
-            m_device_busy = false;
         }
         Enable(obj && obj->is_info_ready() && obj->m_push_count > 0);
-        if (machine == m_machine)
-            return;
+        if (machine != m_machine) {
+            m_machine = machine;
+            BOOST_LOG_TRIVIAL(info) << "MediaPlayCtrl switch machine: " << m_machine;
+            m_disable_lan = false;
+            m_failed_retry = 0;
+            m_last_failed_codes.clear();
+            m_last_user_play = wxDateTime::Now();
+            std::string stream_url;
+            m_streaming = get_stream_url(&stream_url) && boost::algorithm::contains(stream_url, "device=" + m_machine);
+            if (m_last_state != MEDIASTATE_IDLE)
+                Stop(" ");
+            if (m_next_retry.IsValid()) // Try open 2 seconds later, to avoid state conflict.
+                m_next_retry = wxDateTime::Now() + wxTimeSpan::Seconds(2);
+            else
+                SetStatus("", false);
+        }
+    }
 
+    if (source_changed) {
         m_machine = machine;
-        BOOST_LOG_TRIVIAL(info) << "MediaPlayCtrl switch machine: " << m_machine;
-        m_disable_lan = false;
-        m_failed_retry = 0;
-        m_last_failed_codes.clear();
-        m_last_user_play = wxDateTime::Now();
-        std::string stream_url;
-        if (get_stream_url(&stream_url)) {
-            m_streaming = boost::algorithm::contains(stream_url, "device=" + m_machine);
-        } else {
-            m_streaming = false;
+        // A genuine target switch clears the manual-stop state for the old stream.
+        m_web_user_stopped = false;
+        if (uses_local_camera_url) {
+            m_failed_code = 0;
+            m_failed_retry = 0;
+            m_next_retry = wxDateTime();
         }
         if (m_last_state != MEDIASTATE_IDLE)
             Stop(" ");
-        if (m_next_retry.IsValid()) // Try open 2 seconds later, to avoid state conflict
-            m_next_retry = wxDateTime::Now() + wxTimeSpan::Seconds(2);
-        else
-            SetStatus("", false);
-        return;
     }
-
-    m_machine = machine;
-    if (!changed)
-        return;
-
-    // A genuine target switch is not a stream failure and should clear the
-    // manual-stop state before the new target is allowed to play.
-    m_web_user_stopped = false;
-    if (uses_local_camera_url) {
-        m_failed_code = 0;
-        m_failed_retry = 0;
-        m_next_retry = wxDateTime();
-    }
-    if (m_last_state != MEDIASTATE_IDLE)
-        Stop(" ");
     try_play_after_print();
 }
 
@@ -888,13 +880,12 @@ void MediaPlayCtrl::try_play_after_print()
     if (m_last_state != MEDIASTATE_IDLE)
         return;
 
-    // Arm the existing player/retry path once. A later manual Stop must keep
-    // the camera stopped, even though printer status continues to refresh.
+    // Start once after the upload, even if an earlier stream left a retry delay.
     m_failed_retry = 0;
     m_user_triggered = false;
     m_last_user_play = wxDateTime::Now();
-    if (!m_next_retry.IsValid())
-        m_next_retry = m_last_user_play;
+    m_next_retry = m_last_user_play;
+    Play();
 }
 
 void MediaPlayCtrl::onStateChanged(wxMediaEvent &event)
