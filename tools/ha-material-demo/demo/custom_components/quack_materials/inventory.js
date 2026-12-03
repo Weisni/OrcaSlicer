@@ -328,11 +328,10 @@ class QuackInventoryCard extends HTMLElement {
       <p data-filament-status role="status">Prüfung wird geladen …</p>
       <p data-filament-scanned hidden></p>
       <p data-filament-instructions hidden>NFC-Tag ans Handy halten oder den QR-Code mit der Handykamera scannen.</p>
-      <details data-filament-manual hidden>
-        <summary>Rollen-UUID oder QR-Link eingeben</summary>
+      <div data-filament-manual hidden>
         <form><label>Rollen-UUID oder QR-Link<input name="spool" autocomplete="off" autocapitalize="off" spellcheck="false" required></label>
         <button type="submit">Rolle prüfen</button></form>
-      </details>
+      </div>
       <p data-filament-next hidden>Die Prüfung ist optional. Nach dem Einlegen direkt am Drucker fortsetzen.</p>`);
     const check = {id, box, result, user: this._hass.user.id};
     this.filamentCheck = check;

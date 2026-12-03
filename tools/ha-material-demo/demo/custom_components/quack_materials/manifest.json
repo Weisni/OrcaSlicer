@@ -1,7 +1,7 @@
 {
   "domain": "quack_materials",
   "name": "Quack Materials & Orders",
-  "version": "0.13.4",
+  "version": "0.13.5",
   "documentation": "https://github.com/Weisni/OrcaSlicer/tree/main/tools/ha-material-demo",
   "codeowners": [],
   "dependencies": [

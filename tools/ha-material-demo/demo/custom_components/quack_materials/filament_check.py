@@ -94,11 +94,13 @@ class FilamentChecks:
         return None
 
     def scan(self, ident, roll):
+        new_match = False
         if self.view(ident)['status'] in ('waiting', 'wrong'):
             record = self.checks[ident]
             record['scanned'] = roll_name(roll)
-            record['status'] = 'match' if record['roll'] == roll['uuid'] else 'wrong'
-        return self.view(ident)
+            new_match = record['roll'] == roll['uuid']
+            record['status'] = 'match' if new_match else 'wrong'
+        return self.view(ident), new_match
 
 
 async def setup_filament_checks(hass, store, settings, allowed):
@@ -108,6 +110,7 @@ async def setup_filament_checks(hass, store, settings, allowed):
     if not isinstance(target, str) or not re.fullmatch(r'notify\.mobile_app_[a-z0-9_]+', target):
         raise ValueError('filament_check_notify_service must name one Companion App service')
 
+    import asyncio
     import logging
     import voluptuous as vol
     from homeassistant.components.http import HomeAssistantView
@@ -118,6 +121,19 @@ async def setup_filament_checks(hass, store, settings, allowed):
     log = logging.getLogger(__name__)
     check_state = FilamentChecks()
     domain, service = target.split('.', 1)
+    notification_lock = asyncio.Lock()
+
+    async def send_notification(result, payload):
+        async with notification_lock:
+            current = check_state.dummy if result['test'] else check_state.live
+            if result['id'] != current:
+                return  # A newer check now owns this notification tag.
+            tag = 'quack-ext-check-test' if result['test'] else 'quack-ext-check-live'
+            data = {**payload.get('data', {}), 'tag': tag}
+            try:
+                await hass.services.async_call(domain, service, {**payload, 'data': data}, blocking=True)
+            except Exception:
+                log.warning('Could not send optional filament-check notification', exc_info=True)
 
     async def notify(result):
         uri = '/dashboard-filament/prints?filament_check=' + result['id']
@@ -127,14 +143,10 @@ async def setup_filament_checks(hass, store, settings, allowed):
         else:
             title = 'P2S – Externes Filament laden'
             message = f"Bitte {result['expected']} einlegen."
-        try:
-            await hass.services.async_call(domain, service, {'title': title, 'message': message, 'data': {
-                'tag': 'quack-ext-check-test' if result['test'] else 'quack-ext-check-live',
-                'actions': [{'action': 'URI', 'title': 'Rolle prüfen (optional)', 'uri': uri}],
-                'url': uri, 'clickAction': uri,
-            }}, blocking=True)
-        except Exception:
-            log.warning('Could not send optional filament-check notification', exc_info=True)
+        await send_notification(result, {'title': title, 'message': message, 'data': {
+            'actions': [{'action': 'URI', 'title': 'Rolle prüfen (optional)', 'uri': uri}],
+            'url': uri, 'clickAction': uri,
+        }})
 
     async def start_dummy(slot):
         roll = await hass.async_add_executor_job(test_roll, store, slot)
@@ -158,7 +170,12 @@ async def setup_filament_checks(hass, store, settings, allowed):
             with store.connection() as db:
                 return read_roll(db, spool)
         roll = await hass.async_add_executor_job(find)
-        return check_state.scan(ident, roll) if roll else None
+        if roll is None:
+            return None
+        result, new_match = check_state.scan(ident, roll)
+        if new_match:
+            await send_notification(result, {'message': 'clear_notification'})
+        return result
 
     class FilamentCheckView(HomeAssistantView):
         url = '/api/quack_materials/filament_check/{ident}'

@@ -75,6 +75,8 @@ test('notification opens a voluntary check and polling shows the NFC match', asy
   await card.processQrIntent();
   assert.deepEqual(fixture.writes, [{arm: true}]);
   assert.match(card.overlay.html, /optional/);
+  assert.match(card.overlay.html, /<div data-filament-manual hidden>\s*<form><label>Rollen-UUID oder QR-Link<input/);
+  assert.equal(card.overlay.querySelector('[data-filament-manual]').hidden, false);
   assert.equal(card.overlay.querySelector('[data-filament-expected]').textContent, fixture.status.expected);
   assert.match(card.overlay.querySelector('[data-filament-target]').textContent, /EXT.*7/);
   await card.processQrIntent();

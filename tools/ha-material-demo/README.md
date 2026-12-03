@@ -82,6 +82,8 @@ Set `filament_check_notify_service` under `quack_materials` to the Companion App
 notification service for the printer operator. For a uniquely identified P2S
 load, Quack sends the reserved roll identity to Home Assistant. The notification
 names the roll and opens an optional check for its NFC tag or QR identifier.
+The form also accepts a pasted QR link or roll UUID. A matching scan dismisses
+that push notification and leaves the check result visible in Home Assistant.
 The operator can continue directly on the printer. A check only compares roll
 identities and makes no changes to printer slots, stock or print controls.
 
