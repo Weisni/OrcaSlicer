@@ -467,6 +467,7 @@ public:
     int     mc_print_error_code;
     int     mc_print_line_number;
     std::shared_ptr<ExternalFilamentJob> external_filament_job;
+    std::uint64_t print_session = 0;
     int     mc_print_percent;       /* left print progess in percent */
     int     mc_left_time;           /* left time in seconds */
     int     last_mc_print_stage;

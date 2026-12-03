@@ -3101,8 +3101,9 @@ void StatusPanel::update_error_message()
 
     if (auto &job = obj->external_filament_job; job) {
         if (obj->is_in_printing())
-            job->matches(obj->job_id_, obj->subtask_name);
-        else if (obj->is_printing_finished() && !job->job_id.empty() && job->job_id == obj->job_id_)
+            job->matches(obj->job_id_, obj->subtask_name, obj->m_gcode_file, obj->print_session, obj->print_type == "local");
+        else if (obj->is_printing_finished() && ((!job->job_id.empty() && job->job_id == obj->job_id_) ||
+                 (job->previous_local_session && obj->print_session > *job->previous_local_session)))
             job.reset();
     }
 

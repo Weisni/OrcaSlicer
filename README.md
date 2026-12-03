@@ -100,10 +100,12 @@ separate maintainers and release channels.
   for project filament numbers, names and colors, and lists the layer's planned
   external filaments when the requested target is ambiguous. Removal stays a
   separate firmware step. The hint is available in the sending Quack session.
-- [ ] Verify which firmware telemetry identifies the requested logical filament
-  when several project colors share the external spool.
-- [ ] Validate an end-to-end manual external print on the paired P2S with
-  Quack Materials 0.13.3 and check the resulting stock movements in HA.
+- [x] Verify P2S LAN telemetry for manual external changes. The device reports
+  a zero job ID, the print name and plate file, and layer/progress at the pause.
+  The reported progress matches the sent G-code's M73 markers at these changes.
+- [x] Validate a physical manual external print on the paired P2S with
+  Quack Materials 0.13.3. HA recorded the seven planned roll quantities.
+- [ ] Confirm the updated load prompt on the paired P2S in the next LAN print.
 - [ ] Build and verify the portable Windows x64 test package from PR #26.
 - [ ] Run targeted regressions, complete native tests and a capped-parallel
   Windows x64 build before release qualification.

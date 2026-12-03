@@ -47,3 +47,39 @@ TEST_CASE("External filament hints stay with the dispatched job", "[external_fil
     CHECK_FALSE(job.matches("102", "Color test"));
     CHECK(job.matches("103", ""));
 }
+
+TEST_CASE("LAN load pauses resolve by layer and the sent progress markers", "[external_filament_plan]")
+{
+    std::istringstream gcode(
+        "M620 S6A\nT6\nM621 S6A\n; CHANGE_LAYER\nM73 P6 R40\nM620 S5A\nT5\nM621 S5A\n"
+        "; CHANGE_LAYER\nM73 R16 P35\nM620 S5A\nT5\nM621 S5A\nM73 P37 R15\nM620 S6A\nT6\nM621 S6A\n"
+        "; CHANGE_LAYER\nM73 P46 R14\nM620 S5A\nT5\nM621 S5A\nM620 S2A\nT2\nM621 S2A\n"
+        "M73 P49 R13\nM620 S6A\nT6\nM621 S6A\n");
+    const auto plan = ExternalFilamentPlan::read(gcode, {{5, {"Beige", "CDB085"}}, {6, {"Grey", "9FA694"}}});
+
+    CHECK(plan.hint(1, 0, 6).target == 5);
+    CHECK(plan.hint(2, 0, 35).target == 5);
+    CHECK(plan.hint(2, 0, 37).target == 6);
+    CHECK(plan.hint(3, 0, 49).target == 6);
+    CHECK_FALSE(plan.hint(2, 0, 36).target);
+    CHECK_FALSE(plan.hint(3, 0, 46).target);
+    CHECK(plan.hint(3, 0, 46).candidates == std::vector<int>{6, 5});
+    CHECK(plan.hint(2, 12, 37).target == 5); // G-code cursor takes priority.
+}
+
+TEST_CASE("A zero-ID LAN job needs the exact plate and the first new print session", "[external_filament_plan]")
+{
+    ExternalFilamentJob job;
+    job.project_name = "Color test";
+    job.preset_name = "Color test_plate_1";
+    job.local_gcode_file = "Metadata/plate_1.gcode";
+    job.previous_local_session = 10;
+    CHECK_FALSE(job.matches("0", "Color test", "/data/Metadata/plate_1.gcode", 10, true));
+    CHECK_FALSE(job.matches("0", "Color test", "/data/Metadata/plate_2.gcode", 11, true));
+    CHECK_FALSE(job.matches("0", "Another job", "/data/Metadata/plate_1.gcode", 11, true));
+    CHECK_FALSE(job.matches("0", "Color test", "/data/Metadata/plate_1.gcode", 11, false));
+    CHECK(job.matches("0", "Color test", "/data/Metadata/plate_1.gcode", 11, true));
+    CHECK_FALSE(job.matches("0", "Color test", "/data/Metadata/plate_1.gcode", 12, true));
+    job.job_id = "101";
+    CHECK_FALSE(job.matches("0", "Color test", "/data/Metadata/plate_1.gcode", 11, true));
+}

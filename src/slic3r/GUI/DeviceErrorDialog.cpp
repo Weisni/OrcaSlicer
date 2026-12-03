@@ -377,9 +377,9 @@ static const std::unordered_set<std::string> s_jump_liveview_error_codes = { "03
 
 static wxString external_filament_hint(MachineObject &machine, int error_code)
 {
+    const bool load_step = error_code == 0x07FFC006 || error_code == 0x07FF8006 || error_code == 0x07FF8007;
     // The remove-filament HMS event is a separate step and must never show a load instruction.
-    if ((error_code != 0x07FFC030 && error_code != 0x07FF8006 && error_code != 0x07FF8007) ||
-        !machine.is_in_printing_pause() || !machine.external_filament_job)
+    if ((!load_step && error_code != 0x07FFC030) || !machine.is_in_printing() || !machine.external_filament_job)
         return {};
     if (const auto *hms = machine.GetHMS()) {
         const auto &items = hms->GetHMSItems();
@@ -389,10 +389,10 @@ static wxString external_filament_hint(MachineObject &machine, int error_code)
             return {};
     }
     auto &job = *machine.external_filament_job;
-    if (!job.matches(machine.job_id_, machine.subtask_name))
+    if (!job.matches(machine.job_id_, machine.subtask_name, machine.m_gcode_file, machine.print_session, machine.print_type == "local"))
         return {};
 
-    const auto hint = job.plan.hint(machine.curr_layer, machine.mc_print_line_number);
+    const auto hint = job.plan.hint(machine.curr_layer, machine.mc_print_line_number, load_step ? machine.mc_print_percent : -1);
     const auto describe = [&](int id) {
         const auto &filament = job.plan.filament(id);
         wxString details = from_u8(filament.name);

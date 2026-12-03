@@ -35,6 +35,27 @@ std::optional<int> tool_arg(std::string_view command, std::string_view prefix, b
     return tool;
 }
 
+std::optional<int> progress_arg(std::string_view command)
+{
+    if (command.substr(0, 3) != "M73" || command.size() < 5 ||
+        (command[3] != ' ' && command[3] != '\t'))
+        return {};
+    auto args = trim(command.substr(4));
+    while (!args.empty()) {
+        const auto token = args.substr(0, args.find_first_of(" \t"));
+        if (token.size() > 1 && token.front() == 'P') {
+            int progress = 0;
+            const auto end = token.data() + token.size();
+            const auto result = std::from_chars(token.data() + 1, end, progress);
+            if (result.ec == std::errc{} && result.ptr == end && progress >= 0 && progress <= 100)
+                return progress;
+            return {};
+        }
+        args = trim(args.substr(token.size()));
+    }
+    return {};
+}
+
 } // namespace
 
 ExternalFilamentPlan ExternalFilamentPlan::read(std::istream &gcode, Filaments filaments)
@@ -46,6 +67,8 @@ ExternalFilamentPlan ExternalFilamentPlan::read(std::istream &gcode, Filaments f
     int pending_tool = -1;
     int start_line = 0;
     bool tool_selected = false;
+    int progress = -1;
+    std::vector<int> switch_progress;
     const auto add_candidate = [&](int tool) {
         auto &candidates = plan.m_layers.back().candidates;
         if (plan.m_filaments.count(tool) && std::find(candidates.begin(), candidates.end(), tool) == candidates.end())
@@ -66,12 +89,17 @@ ExternalFilamentPlan ExternalFilamentPlan::read(std::istream &gcode, Filaments f
         }
 
         const auto command = trim(text.substr(0, text.find(';')));
-        if (const auto start = tool_arg(command, "M620 S", true)) {
+        if (const auto marker = progress_arg(command)) {
+            progress = *marker;
+            if (pending_tool >= 0 && switch_progress.back() != progress)
+                switch_progress.push_back(progress);
+        } else if (const auto start = tool_arg(command, "M620 S", true)) {
             if (pending_tool >= 0)
                 plan.m_layers.back().complete = false;
             pending_tool = *start;
             start_line = line_number;
             tool_selected = false;
+            switch_progress.assign(1, progress);
         } else if (const auto tool = tool_arg(command, "T", false)) {
             tool_selected = *tool == pending_tool;
             if (!tool_selected) {
@@ -82,7 +110,7 @@ ExternalFilamentPlan ExternalFilamentPlan::read(std::istream &gcode, Filaments f
             if (pending_tool == *end && tool_selected) {
                 active_tool = pending_tool;
                 add_candidate(active_tool);
-                plan.m_layers.back().changes.push_back({active_tool, start_line, line_number});
+                plan.m_layers.back().changes.push_back({active_tool, start_line, line_number, std::move(switch_progress)});
             } else {
                 plan.m_layers.back().complete = false;
                 active_tool = -1;
@@ -97,7 +125,7 @@ ExternalFilamentPlan ExternalFilamentPlan::read(std::istream &gcode, Filaments f
     return plan;
 }
 
-ExternalFilamentPlan::Hint ExternalFilamentPlan::hint(int layer, int line) const
+ExternalFilamentPlan::Hint ExternalFilamentPlan::hint(int layer, int line, int progress) const
 {
     if (layer < 0 || static_cast<size_t>(layer) >= m_layers.size())
         return {};
@@ -111,19 +139,43 @@ ExternalFilamentPlan::Hint ExternalFilamentPlan::hint(int layer, int line) const
             return result;
         }
     }
+    // P2S local jobs can report only the layer and M73 progress. All switches
+    // at that progress must agree, including switches to AMS filaments.
+    if (entry.complete && layer > 0 && line <= 0 && progress > 0) {
+        std::optional<int> tool;
+        for (const auto &change : entry.changes) {
+            if (std::find(change.progress.begin(), change.progress.end(), progress) == change.progress.end())
+                continue;
+            if (tool && *tool != change.tool)
+                return result;
+            tool = change.tool;
+        }
+        if (tool) {
+            if (m_filaments.count(*tool))
+                result.target = *tool;
+            return result;
+        }
+    }
     if (entry.complete && result.candidates.size() == 1)
         result.target = result.candidates.front();
     return result;
 }
 
-bool ExternalFilamentJob::matches(std::string_view reported_id, std::string_view reported_name)
+bool ExternalFilamentJob::matches(std::string_view reported_id, std::string_view reported_name,
+                                  std::string_view file, std::uint64_t session, bool local)
 {
-    if (reported_id.empty() || reported_id == "0")
-        return false;
     if (!job_id.empty())
         return reported_id == job_id;
-    if (reported_id == previous_job_id || reported_name.empty() ||
-        (reported_name != project_name && reported_name != preset_name))
+    if (reported_name.empty() || (reported_name != project_name && reported_name != preset_name))
+        return false;
+    if (reported_id.empty() || reported_id == "0") {
+        if (!local || !previous_local_session || session != *previous_local_session + 1 ||
+            local_gcode_file.empty() || file.size() < local_gcode_file.size())
+            return false;
+        const auto prefix_size = file.size() - local_gcode_file.size();
+        return file.substr(prefix_size) == local_gcode_file && (prefix_size == 0 || file[prefix_size - 1] == '/');
+    }
+    if (reported_id == previous_job_id)
         return false;
     job_id = reported_id;
     return true;

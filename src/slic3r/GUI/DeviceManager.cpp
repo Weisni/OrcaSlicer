@@ -2669,6 +2669,8 @@ void MachineObject::reset()
 void MachineObject::set_print_state(std::string status)
 {
     const bool changed = (print_status != status);
+    if (changed && is_in_printing_status(status) && !is_in_printing_status(print_status))
+        ++print_session;
     print_status = status;
     if (changed) {
         LifecycleEventContext ctx;
