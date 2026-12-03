@@ -2,6 +2,7 @@
 #include <nlohmann/json.hpp>
 #include "DeviceManager.hpp"
 #include "Jobs/PrintJobPreheat.hpp"
+#include "libslic3r/ExternalFilamentPlan.hpp"
 #include "libslic3r/Time.hpp"
 #include "HMS.hpp"
 #include "I18N.hpp"
@@ -2592,6 +2593,22 @@ bool MachineObject::is_in_printing_pause() const
     return print_status == "PAUSE";
 }
 
+bool MachineObject::has_hms_error(std::string_view code) const
+{
+    if (const auto *hms = GetHMS()) {
+        const auto &items = hms->GetHMSItems();
+        return std::any_of(items.begin(), items.end(), [code](const DevHMSItem &item) {
+            return item.get_long_error_code() == code;
+        });
+    }
+    return false;
+}
+
+bool MachineObject::is_removing_external_filament() const
+{
+    return has_hms_error("07FF200000020004");
+}
+
 bool MachineObject::is_printing_finished()
 {
     if (print_status.compare("FINISH") == 0
@@ -2938,6 +2955,18 @@ static ENUM enum_index_of(char const *key, char const **enum_names, int enum_cou
     for (int i = 0; i < enum_count; ++i)
         if (strcmp(enum_names[i], key) == 0) return static_cast<ENUM>(i);
     return defl;
+}
+
+static std::optional<int> reported_print_line(const json &report)
+{
+    const auto line = report.find("mc_print_line_number");
+    if (line == report.end())
+        return {};
+    const auto value = DevJsonValParser::get_longlong_val(*line);
+    int cursor = 0;
+    const auto end = value.data() + value.size();
+    const auto parsed = std::from_chars(value.data(), end, cursor);
+    return parsed.ec == std::errc{} && parsed.ptr == end && cursor > 0 ? cursor : 0;
 }
 
 int MachineObject::parse_json(std::string tunnel, std::string payload, bool key_field_only)
@@ -3457,6 +3486,8 @@ int MachineObject::parse_json(std::string tunnel, std::string payload, bool key_
                 }
 
                 if (jj["command"].get<std::string>() == "push_status") {
+                    // Track the load position and HMS steps even when another device is selected.
+                    const bool track_external_load = external_filament_job && external_filament_job->load_check;
                     m_push_count++;
                     last_push_time = last_update_time;
                     if (printer_type == "N7" && jj.contains("stat")) {
@@ -3619,29 +3650,26 @@ int MachineObject::parse_json(std::string tunnel, std::string payload, bool key_
                     // A running cursor can point to an earlier switch when a new pause arrives.
                     if (!is_in_printing_pause() || print_error <= 0) {
                         mc_print_line_number = 0;
-                    } else if (!key_field_only && j_pre.contains("print")) {
-                        const auto &report = j_pre["print"];
-                        if (const auto line = report.find("mc_print_line_number"); line != report.end()) {
-                            const auto value = DevJsonValParser::get_longlong_val(*line);
-                            int cursor = 0;
-                            const auto end = value.data() + value.size();
-                            const auto parsed = std::from_chars(value.data(), end, cursor);
-                            mc_print_line_number = parsed.ec == std::errc{} && parsed.ptr == end && cursor > 0 ? cursor : 0;
-                        }
+                    } else if ((!key_field_only || track_external_load) && j_pre.contains("print")) {
+                        if (const auto line = reported_print_line(j_pre["print"]))
+                            mc_print_line_number = *line;
                     }
 
                     if (jj.contains("subtask_name")) {
                         subtask_name = jj["subtask_name"].get<std::string>();
                     }
 
+                    if (!key_field_only || track_external_load) {
+                        if (jj.contains("layer_num"))
+                            curr_layer = jj["layer_num"].get<int>();
+                        if (jj.contains("gcode_file"))
+                            m_gcode_file = jj["gcode_file"].get<std::string>();
+                    }
                     if (!key_field_only) {
                         if (jj.contains("printer_type")) {
                             printer_type = _parse_printer_type(jj["printer_type"].get<std::string>());
                         }
 
-                        if (jj.contains("layer_num")) {
-                            curr_layer = jj["layer_num"].get<int>();
-                        }
                         if (jj.contains("total_layer_num")) {
                             total_layers = jj["total_layer_num"].get<int>();
                             if (total_layers == 0)
@@ -3671,8 +3699,6 @@ int MachineObject::parse_json(std::string tunnel, std::string payload, bool key_
                             jobState_ =  get_flag_bits(jobAttr, 4, 4);
                         }
 
-                        if (jj.contains("gcode_file"))
-                            this->m_gcode_file = jj["gcode_file"].get<std::string>();
                         if (jj.contains("gcode_file_prepare_percent")) {
                             std::string percent_str = jj["gcode_file_prepare_percent"].get<std::string>();
                             if (!percent_str.empty()) {
@@ -4151,8 +4177,17 @@ int MachineObject::parse_json(std::string tunnel, std::string payload, bool key_
 #pragma endregion
 
 #pragma region hms
-                    if (!key_field_only && jj.contains("hms")) {
+                    if ((!key_field_only || track_external_load) && jj.contains("hms")) {
                         m_hms_system->ParseHMSItems(jj["hms"]);
+                    }
+                    if (track_external_load) {
+                        std::optional<int> running_load_line;
+                        // P2S can request a load while still reporting RUNNING. Require the
+                        // missing-external HMS in this report and use only its fresh cursor.
+                        if (print_status == "RUNNING" && j_pre.contains("print") && j_pre["print"].contains("hms") &&
+                            has_hms_error("07FF200000020002"))
+                            running_load_line = reported_print_line(j_pre["print"]).value_or(0);
+                        GUI::wxGetApp().observe_external_filament_load(*this, running_load_line);
                     }
 #pragma endregion
 

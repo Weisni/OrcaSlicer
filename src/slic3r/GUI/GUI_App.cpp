@@ -7,7 +7,9 @@
 #include "libslic3r/Platform.hpp"
 #include "GUI_App.hpp"
 #include "FilamentInventoryService.hpp"
+#include "HaInventoryCredentials.hpp"
 #include "HaMaterialProvider.hpp"
+#include "libslic3r/ExternalFilamentPlan.hpp"
 #include "BBLTopbar.hpp"
 #include "Shortcuts.hpp"
 #include "DeviceCore/DevConfigUtil.h"
@@ -1340,6 +1342,45 @@ FilamentInventoryService &GUI_App::filament_inventory()
     });
     return *m_filament_inventory;
 }
+
+void GUI_App::observe_external_filament_load(MachineObject &machine, std::optional<int> running_load_line)
+{
+    try {
+        auto &job = machine.external_filament_job;
+        if (!job || !job->load_check || machine.printer_type != "N7" || !machine.is_in_printing() ||
+            !HaMaterialProvider::enabled() || machine.get_dev_id() != HaMaterialProvider::physical_device_id() ||
+            !job->matches(machine.job_id_, machine.subtask_name, machine.m_gcode_file,
+                          machine.print_session, machine.print_type == "local") ||
+            (!machine.is_in_printing_pause() && !running_load_line))
+            return;
+
+        auto &check = *job->load_check;
+        constexpr std::string_view suffix = "/materials";
+        if (check.source != HaMaterialProvider::endpoint() || check.source.size() <= suffix.size() ||
+            check.source.compare(check.source.size() - suffix.size(), suffix.size(), suffix) != 0)
+            return;
+
+        const auto request = check.next(job->plan, machine.print_error, machine.curr_layer,
+                                        running_load_line.value_or(machine.mc_print_line_number), machine.mc_print_percent,
+                                        machine.is_removing_external_filament());
+        if (!request)
+            return;
+        const auto token = ha_inventory_token(check.source);
+        if (token.empty())
+            return;
+
+        const nlohmann::json payload{{"job_uuid", check.job_uuid}, {"spool_uuid", request->spool_uuid},
+                                     {"layer", request->layer}, {"step", request->step}};
+        const auto url = check.source.substr(0, check.source.size() - suffix.size()) + "/filament_check/live";
+        // Http::perform owns the request on its worker. No GUI or inventory callbacks.
+        Http::post(url).header("Authorization", "Bearer " + token).header("Content-Type", "application/json")
+            .set_post_body(payload.dump()).share_dns_cache().tls_verify(true).follow_redirects(false)
+            .timeout_connect(15).timeout_max(20).size_limit(16 * 1024).perform();
+    } catch (const std::exception &) {
+        BOOST_LOG_TRIVIAL(debug) << "Could not schedule the Home Assistant external filament load notice";
+    }
+}
+
 GLShaderProgram* GUI_App::get_shader(const std::string& shader_name) { return m_opengl_mgr->get_shader(shader_name); }
 GLShaderProgram* GUI_App::get_current_shader() { return m_opengl_mgr->get_current_shader(); }
 

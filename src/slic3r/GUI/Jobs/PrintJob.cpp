@@ -643,6 +643,15 @@ void PrintJob::process(Ctl &ctl)
                 m_external_filament_job->preset_name = params.preset_name;
                 m_external_filament_job->previous_job_id = m_inventory_bambu_baseline.job_id;
                 m_external_filament_job->local_gcode_file = "Metadata/plate_" + std::to_string(curr_plate_idx) + ".gcode";
+                if (m_ha_ticket && !m_ha_ticket->manual_external.empty() && !m_inventory_job_id.empty()) {
+                    auto &load_check = m_external_filament_job->load_check.emplace();
+                    load_check.source = m_ha_ticket->source;
+                    load_check.job_uuid = m_inventory_job_id;
+                    for (const auto &row : m_ha_ticket->expected) {
+                        if (row.manual_external)
+                            load_check.manual_rolls.emplace(static_cast<int>(row.project_index), row.spool_uuid);
+                    }
+                }
             }
         }
     }

@@ -12,6 +12,7 @@
 #include <utility>
 #include <vector>
 #include <string>
+#include <string_view>
 #include <memory>
 #include <chrono>
 #include <unordered_set>
@@ -894,6 +895,8 @@ public:
     bool can_abort();
     bool is_in_printing();
     bool is_in_printing_pause() const;
+    bool has_hms_error(std::string_view code) const;
+    bool is_removing_external_filament() const;
     bool is_in_prepare();
     bool is_printing_finished();
     bool is_core_xy();

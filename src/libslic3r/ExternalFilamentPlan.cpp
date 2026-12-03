@@ -125,19 +125,26 @@ ExternalFilamentPlan ExternalFilamentPlan::read(std::istream &gcode, Filaments f
     return plan;
 }
 
+const ExternalFilamentPlan::Change *ExternalFilamentPlan::change_at_line(const Layer &layer, int line)
+{
+    // Stay inside the same bracketed switch whether the current line is zero- or one-based.
+    for (const auto &change : layer.changes) {
+        if (line > change.first_line && line < change.last_line)
+            return &change;
+    }
+    return nullptr;
+}
+
 ExternalFilamentPlan::Hint ExternalFilamentPlan::hint(int layer, int line, int progress) const
 {
     if (layer < 0 || static_cast<size_t>(layer) >= m_layers.size())
         return {};
     const auto &entry = m_layers[layer];
     Hint result{std::nullopt, entry.candidates};
-    // Stay inside the same bracketed switch whether the current line is zero- or one-based.
-    for (const auto &change : entry.changes) {
-        if (line > change.first_line && line < change.last_line) {
-            if (m_filaments.count(change.tool))
-                result.target = change.tool;
-            return result;
-        }
+    if (const auto *change = change_at_line(entry, line)) {
+        if (m_filaments.count(change->tool))
+            result.target = change->tool;
+        return result;
     }
     // P2S local jobs can report only the layer and M73 progress. All switches
     // at that progress must agree, including switches to AMS filaments.
@@ -159,6 +166,44 @@ ExternalFilamentPlan::Hint ExternalFilamentPlan::hint(int layer, int line, int p
     if (entry.complete && result.candidates.size() == 1)
         result.target = result.candidates.front();
     return result;
+}
+
+std::optional<ExternalFilamentPlan::LoadChange> ExternalFilamentPlan::load_change(int layer, int line, int progress) const
+{
+    if (layer < 0 || static_cast<size_t>(layer) >= m_layers.size())
+        return {};
+    const auto &entry = m_layers[layer];
+    const auto *selected = change_at_line(entry, line);
+    if (line <= 0 && entry.complete) {
+        if (layer == 0 && progress <= 0 && entry.changes.size() == 1) {
+            selected = &entry.changes.front();
+        } else if (progress >= 0) {
+            for (const auto &change : entry.changes) {
+                if (std::find(change.progress.begin(), change.progress.end(), progress) == change.progress.end())
+                    continue;
+                if (selected)
+                    return {}; // Multiple switches share the marker, even if they use the same tool.
+                selected = &change;
+            }
+        }
+    }
+    if (!selected || !m_filaments.count(selected->tool))
+        return {};
+    return LoadChange{selected->tool, selected->first_line};
+}
+
+std::optional<ExternalFilamentJob::LoadCheck::Request> ExternalFilamentJob::LoadCheck::next(
+    const ExternalFilamentPlan &plan, int error_code, int layer, int line, int progress, bool removing)
+{
+    if ((error_code != 0x07FFC006 && error_code != 0x07FF8006) || removing || job_uuid.empty())
+        return {};
+    const auto change = plan.load_change(layer, line, progress);
+    if (!change)
+        return {};
+    const auto roll = manual_rolls.find(change->target);
+    if (roll == manual_rolls.end() || roll->second.empty() || !m_reported_lines.insert(change->first_line).second)
+        return {};
+    return Request{roll->second, layer, "ext-load-" + std::to_string(change->first_line)};
 }
 
 bool ExternalFilamentJob::matches(std::string_view reported_id, std::string_view reported_name,

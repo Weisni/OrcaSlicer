@@ -105,6 +105,9 @@ separate maintainers and release channels.
   The reported progress matches the sent G-code's M73 markers at these changes.
 - [x] Validate a physical manual external print on the paired P2S with
   Quack Materials 0.13.3. HA recorded the seven planned roll quantities.
+- [ ] Validate the Quack Materials Companion App notification and optional QR
+  or NFC verification during a real P2S external filament load. The scan does
+  not change slot assignments, stock, or the printer's resume flow.
 - [ ] Build and verify the portable Windows x64 test package from PR #26.
 - [ ] Run targeted regressions, complete native tests and a capped-parallel
   Windows x64 build before release qualification.

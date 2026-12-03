@@ -16,6 +16,7 @@
 #include "libslic3r/Technologies.hpp"
 #include "libslic3r/Semver.hpp"
 #include <memory>
+#include <optional>
 #include <set>
 #include <string>
 #include "ConfigWizardTypes.hpp"
@@ -423,6 +424,7 @@ public:
     HMSQuery* get_hms_query() { return hms_query; }
     NetworkAgent* getAgent() { return m_agent; }
     FilamentInventoryService &filament_inventory();
+    void observe_external_filament_load(MachineObject &machine, std::optional<int> running_load_line);
     // Version that wrote the app config before this run; empty when there was no app config.
     const boost::optional<Semver>& last_config_version() const { return m_last_config_version; }
 

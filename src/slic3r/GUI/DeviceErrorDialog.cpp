@@ -1,6 +1,5 @@
 #include "DeviceErrorDialog.hpp"
 #include "HMS.hpp"
-#include "DeviceCore/DevHMS.h"
 
 #include "Widgets/Button.hpp"
 #include "GUI.hpp"
@@ -9,7 +8,6 @@
 #include "ReleaseNote.hpp"
 #include "wxExtensions.hpp"
 
-#include <algorithm>
 #include <unordered_set>
 #include <string>
 #include <wx/gdicmn.h>
@@ -381,13 +379,8 @@ static wxString external_filament_hint(MachineObject &machine, int error_code)
     // The remove-filament HMS event is a separate step and must never show a load instruction.
     if ((!load_step && error_code != 0x07FFC030) || !machine.is_in_printing() || !machine.external_filament_job)
         return {};
-    if (const auto *hms = machine.GetHMS()) {
-        const auto &items = hms->GetHMSItems();
-        if (std::any_of(items.begin(), items.end(), [](const DevHMSItem &item) {
-                return item.get_long_error_code() == "07FF200000020004";
-            }))
-            return {};
-    }
+    if (machine.is_removing_external_filament())
+        return {};
     auto &job = *machine.external_filament_job;
     if (!job.matches(machine.job_id_, machine.subtask_name, machine.m_gcode_file, machine.print_session, machine.print_type == "local"))
         return {};

@@ -83,3 +83,63 @@ TEST_CASE("A zero-ID LAN job needs the exact plate and the first new print sessi
     job.job_id = "101";
     CHECK_FALSE(job.matches("0", "Color test", "/data/Metadata/plate_1.gcode", 11, true));
 }
+
+TEST_CASE("Manual external load checks use the bound roll once per G-code change", "[ExternalFilamentPlan][external_filament_plan]")
+{
+    std::istringstream gcode(
+        "M620 S5A\nT5\nM621 S5A\n; CHANGE_LAYER\nM73 P35\n"
+        "M620 S5A\nT5\nM621 S5A\nM73 P37\nM620 S6A\nT6\nM621 S6A\n");
+    const auto plan = ExternalFilamentPlan::read(gcode, {{5, {"Beige", "CDB085"}}, {6, {"Grey", "9FA694"}}});
+    ExternalFilamentJob::LoadCheck check;
+    check.job_uuid = "print-attempt";
+    check.manual_rolls = {{5, "beige-roll"}, {6, "grey-roll"}};
+
+    const auto first = check.next(plan, 0x07FFC006, 1, 7, 35, false);
+    REQUIRE(first);
+    CHECK(first->spool_uuid == "beige-roll");
+    CHECK(first->layer == 1);
+    CHECK(first->step == "ext-load-6");
+    CHECK_FALSE(check.next(plan, 0x07FF8006, 1, 7, 35, false));
+    CHECK_FALSE(check.next(plan, 0x07FF8006, 1, 0, 35, false));
+
+    const auto second = check.next(plan, 0x07FF8006, 1, 0, 37, false);
+    REQUIRE(second);
+    CHECK(second->spool_uuid == "grey-roll");
+    CHECK(second->step == "ext-load-10");
+    CHECK_FALSE(check.next(plan, 0x07FFC006, 1, 11, 37, false));
+}
+
+TEST_CASE("Manual external load checks wait for the explicit load prompt", "[ExternalFilamentPlan][external_filament_plan]")
+{
+    std::istringstream gcode("M620 S5A\nT5\nM621 S5A\n");
+    const auto plan = ExternalFilamentPlan::read(gcode, {{5, {"Beige", "CDB085"}}});
+    ExternalFilamentJob::LoadCheck check;
+    check.job_uuid = "print-attempt";
+
+    CHECK_FALSE(check.next(plan, 0x07FFC006, 0, 0, 0, false)); // No bound roll.
+    check.manual_rolls = {{5, "beige-roll"}};
+    CHECK_FALSE(check.next(plan, 0x07FFC030, 0, 0, 0, false));
+    CHECK_FALSE(check.next(plan, 0x07FF8007, 0, 0, 0, false));
+    CHECK_FALSE(check.next(plan, 0x07FFC006, 0, 0, 0, true));
+    const auto load = check.next(plan, 0x07FFC006, 0, 0, 0, false);
+    REQUIRE(load);
+    CHECK(load->layer == 0);
+}
+
+TEST_CASE("Manual external load checks require a unique planned switch", "[ExternalFilamentPlan][external_filament_plan]")
+{
+    std::istringstream gcode(
+        "M620 S5A\nT5\nM621 S5A\n; CHANGE_LAYER\nM73 P35\nM620 S2A\nT2\nM621 S2A\n"
+        "; CHANGE_LAYER\nM73 P36\nM620 S5A\nT5\nM621 S5A\nM620 S5A\nT5\nM621 S5A\n");
+    const auto plan = ExternalFilamentPlan::read(gcode, {{5, {"Beige", "CDB085"}}});
+    ExternalFilamentJob::LoadCheck check;
+    check.job_uuid = "print-attempt";
+    check.manual_rolls = {{5, "beige-roll"}};
+
+    CHECK(plan.hint(1, 0, 0).target == 5); // Existing UI hint can name the only candidate.
+    CHECK_FALSE(check.next(plan, 0x07FFC006, 1, 0, 0, false));
+    CHECK_FALSE(check.next(plan, 0x07FFC006, 1, 7, 35, false));
+    CHECK_FALSE(check.next(plan, 0x07FFC006, 2, 0, 36, false));
+    CHECK(check.next(plan, 0x07FFC006, 2, 12, 36, false));
+    CHECK(check.next(plan, 0x07FFC006, 2, 15, 36, false));
+}

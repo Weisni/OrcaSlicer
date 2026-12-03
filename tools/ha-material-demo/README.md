@@ -76,6 +76,19 @@ profile and pending-request backup. Run its commands from this package folder,
 where `demo/` and `tools/` are siblings. Recovery data contains private business
 and material information and must stay outside source control.
 
+## Optional verification of manual EXT loads
+
+Set `filament_check_notify_service` under `quack_materials` to the Companion App
+notification service for the printer operator. For a uniquely identified P2S
+load, Quack sends the reserved roll identity to Home Assistant. The notification
+names the roll and opens an optional check for its NFC tag or QR identifier.
+The operator can continue directly on the printer. A check only compares roll
+identities and makes no changes to printer slots, stock or print controls.
+
+Administrators can call `quack_materials.test_filament_check` with `slot: A1`
+or another occupied slot to verify the phone and scan path without printing.
+The dummy uses a separate notification tag and expires after 15 minutes.
+
 ## Orders, costs and invoices
 
 The original customer/order chooser remains part of Quack's print-start flow.
