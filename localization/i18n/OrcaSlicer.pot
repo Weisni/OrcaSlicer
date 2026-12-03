@@ -32500,3 +32500,6 @@ msgstr ""
 
 msgid "Select a current Bambu network plug-in to use Multi-color with external."
 msgstr ""
+
+msgid "The printer is paused and waiting for the filament specified by the print job."
+msgstr ""

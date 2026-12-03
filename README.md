@@ -93,6 +93,11 @@ separate maintainers and release channels.
   HA roll bindings and planned consumption per roll on confirmed completion.
 - [x] Start the selected printer's camera after print submission once its
   Device status page and camera are ready, including on the first Device visit.
+- [x] Explain the P2S filament-wait code `07FF-C030` when the installed HMS
+  catalog has no entry. Show the reported layer when available for comparison
+  with the sliced filament sequence.
+- [ ] Verify which firmware telemetry identifies the requested logical filament
+  when several project colors share the external spool.
 - [ ] Validate an end-to-end manual external print on the paired P2S with
   Quack Materials 0.13.3 and check the resulting stock movements in HA.
 - [ ] Build and verify the portable Windows x64 test package from PR #26.

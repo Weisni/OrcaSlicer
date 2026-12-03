@@ -381,7 +381,13 @@ wxString DeviceErrorDialog::show_error_code(int error_code)
 
     /* error code message*/
     wxString error_msg = wxGetApp().get_hms_query()->query_print_error_msg(m_obj, error_code);
-    if (error_msg.IsEmpty()) { error_msg = _L("Unknown error.");}
+    // Older offline P2S HMS catalogs omit this filament-wait code.
+    if (error_msg.IsEmpty() && error_code == 0x07FFC030 && m_obj->printer_type == "N7") {
+        error_msg = _L("The printer is paused and waiting for the filament specified by the print job.");
+        if (m_obj->curr_layer > 0 && m_obj->curr_layer <= m_obj->total_layers)
+            error_msg += "\n" + wxString::Format(_L("Layer: %d/%d"), m_obj->curr_layer, m_obj->total_layers);
+    }
+    if (error_msg.IsEmpty()) { error_msg = _L("Unknown error."); }
 
     /* parse error level */
     wxString error_level = parse_error_level(error_code);

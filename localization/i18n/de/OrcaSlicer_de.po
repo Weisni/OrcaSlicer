@@ -12324,6 +12324,10 @@ msgstr "Der externen Spule wurde ein Filament zugewiesen, das diese Druckplatte 
 msgid "Select a current Bambu network plug-in to use Multi-color with external."
 msgstr "Wähle ein aktuelles Bambu-Netzwerk-Plugin, um „Mehrfarben mit externen Spulen“ zu verwenden."
 
+# AI Translated
+msgid "The printer is paused and waiting for the filament specified by the print job."
+msgstr "Der Druck ist angehalten. Der Drucker wartet auf das im Druckauftrag vorgesehene Filament."
+
 msgid "Your filament grouping method in the sliced file is not optimal."
 msgstr "Ihre Filament-Gruppierungsmethode in der gesliceten Datei ist nicht optimal."
 
