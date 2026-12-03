@@ -142,6 +142,7 @@ class Store(Lifecycle, NativeBridge, Pilot, ExplicitSync, Provider, Consumption)
             result = dict(schema_version=1, demo_mode=True, printer_id='duck-poop-demo', revision=revision,
                         integration_domain='quack_materials',integration_mode=self.settings.get('mode','demo'),
                         provider_api_version=1,provider_printer_id=self.settings.get('provider_printer_id'),
+                        manual_external_mapping=bool(self.settings.get('provider_printer_id')) and 'EXT' in self.active_slots,
                         job_preheat_enabled=getattr(self,'preheat',None) is not None,
                         manual_preheat_enabled=getattr(self,'preheat_guard',None) is not None and self.settings.get('manual_preheat_enabled',False) is True,
                         captured_at=now(), captured_unix=int(time.time()), spools=spools, slots=slots)

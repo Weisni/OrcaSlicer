@@ -63,6 +63,7 @@
 #include "slic3r/GUI/Widgets/HyperLink.hpp"
 #include "slic3r/GUI/DeviceCore/DevDefs.h"
 #include <wx/busycursor.h>
+#include <boost/lexical_cast.hpp>
 #include <boost/log/trivial.hpp>
 #include <cstdio>
 #include <cstddef>
@@ -139,7 +140,9 @@
 #include "slic3r/GUI/Tabbook.hpp"
 #include "slic3r/GUI/Widgets/ComboBox.hpp"
 #include "slic3r/GUI/Widgets/PopupWindow.hpp"
+#include "slic3r/Utils/IPrinterAgent.hpp"
 #include "slic3r/Utils/NetworkAgent.hpp"
+#include "slic3r/Utils/NetworkAgentFactory.hpp"
 #include <boost/filesystem.hpp>
 
 using json = nlohmann::json;
@@ -189,6 +192,16 @@ std::string get_nozzle_volume_type_cloud_string(NozzleVolumeType nozzle_volume_t
 
 // Throttle so the rack print-dispatch nozzle-mapping request isn't re-sent on every status poll.
 static int s_nozzle_mapping_last_request_time = 0;
+
+// Printer agents name a printer after its model, so two printers of one model are told apart by their address.
+wxString get_shown_printer_name(const MachineObject* obj)
+{
+    const wxString name = wxString::FromUTF8(obj->get_dev_name());
+    if (!obj->printer_agent_id.empty() && obj->printer_agent_id != BBL_PRINTER_AGENT_ID && !obj->get_dev_ip().empty() &&
+        obj->get_dev_ip() != obj->get_dev_name())
+        return name + " (" + wxString::FromUTF8(obj->get_dev_ip()) + ")";
+    return obj->is_lan_mode_printer() ? name + _L("(LAN)") : name;
+}
 
 std::vector<wxString> SelectMachineDialog::MACHINE_BED_TYPE_STRING;
 std::vector<std::string> SelectMachineDialog::MachineBedTypeString;
@@ -955,7 +968,7 @@ void SelectMachineDialog::init_bind()
             if (!obj) return;
 
             if (obj->get_dev_id() == e.GetString()) {
-                m_printer_box->SetPrinterName(wxString::FromUTF8(obj->get_dev_name()) + _L("(LAN)"));
+                m_printer_box->SetPrinterName(get_shown_printer_name(obj));
             }
         }
     });
@@ -998,6 +1011,9 @@ void SelectMachineDialog::show_print_failed_info(bool show, int code, wxString d
             m_st_txt_error_code->Wrap(FromDIP(500));
             m_st_txt_error_desc->Wrap(FromDIP(500));
             m_st_txt_extra_info->Wrap(FromDIP(500));
+
+            // Lays out the fixed-size panel, which gets no size event on macOS
+            m_sw_print_failed_info->FitInside();
         }
         else {
             m_sw_print_failed_info->Show(false);
@@ -1226,19 +1242,31 @@ bool SelectMachineDialog::do_ams_mapping(MachineObject *obj_,bool use_ams)
     }
 
     if (HaMaterialProvider::enabled()) {
+        const auto previous = std::move(m_ams_mapping_result);
+        bool mapped = false;
         try {
             const auto &config = m_print_type == FROM_NORMAL ? full_config : m_required_data_config;
             const auto ticket = HaMaterialPrint::preview(config,m_filaments,obj_,false);
             HaMaterialPrint::apply_mapping(*ticket,m_filaments,m_ams_mapping_result);
-            sync_ams_mapping_result(m_ams_mapping_result);
-            return true;
+            mapped = true;
         } catch (const std::exception &error) {
             m_ams_mapping_result = m_filaments;
-            for (auto &item : m_ams_mapping_result) item.tray_id = -1;
-            sync_ams_mapping_result(m_ams_mapping_result);
+            for (auto &item : m_ams_mapping_result) {
+                item.tray_id = -1;
+                item.ams_id.clear();
+                item.slot_id.clear();
+            }
             BOOST_LOG_TRIVIAL(warning) << "HA printer mapping unavailable: " << error.what();
-            return false;
         }
+        // A roster or telemetry refresh may finish while another row is being assigned to EXT.
+        for (const auto &row : previous) {
+            if (m_ha_external_choices.count(row.id) == 0) continue;
+            const auto target = std::find_if(m_ams_mapping_result.begin(), m_ams_mapping_result.end(),
+                [&](const auto &item) { return item.id == row.id; });
+            if (target != m_ams_mapping_result.end()) *target = row;
+        }
+        sync_ams_mapping_result(m_ams_mapping_result);
+        return mapped;
     }
     int filament_result = 0;
     std::vector<bool> map_opt;  //four values: use_left_ams, use_right_ams, use_left_ext, use_right_ext
@@ -2775,10 +2803,13 @@ void SelectMachineDialog::on_ok_btn(wxCommandEvent &event)
     MachineObject* obj_ = dev->get_selected_machine();
     if (!obj_) return;
 
+    m_ext_change_assist = m_check_ext_change_assist->IsEnabled() && m_check_ext_change_assist->GetValue() &&
+        (obj_->is_support_ext_change_assist_old || obj_->is_support_ext_change_assist);
     if (HaMaterialProvider::enabled()) {
         try {
             const auto config = m_print_type == FROM_NORMAL ? wxGetApp().preset_bundle->full_config() : m_required_data_config;
-            const auto ticket = HaMaterialPrint::preview(config,m_filaments,obj_,true);
+            const auto external = HaMaterialPrint::external_indices(m_ams_mapping_result, m_ext_change_assist);
+            const auto ticket = HaMaterialPrint::preview(config,m_filaments,obj_,true,external);
             HaMaterialPrint::apply_mapping(*ticket,m_filaments,m_ams_mapping_result);
             sync_ams_mapping_result(m_ams_mapping_result);
         } catch (const std::exception &error) {
@@ -3219,15 +3250,12 @@ static bool _HasAms(const std::vector<FilamentInfo> &ams_mapping_result) {
 }
 
 bool SelectMachineDialog::is_enable_external_change_assist(std::vector<FilamentInfo>& ams_mapping_result) {
-    // if (_HasAms(ams_mapping_result)) return false;
-
-    std::map<std::string, int> v_ams_map;
-    v_ams_map[VIRTUAL_AMS_MAIN_ID_STR] = 0;
-    v_ams_map[VIRTUAL_AMS_DEPUTY_ID_STR] = 0;
-    for(auto info : m_ams_mapping_result){
-        v_ams_map[info.ams_id]++;
-    }
-    return (v_ams_map[VIRTUAL_AMS_MAIN_ID_STR] > 1) || (v_ams_map[VIRTUAL_AMS_DEPUTY_ID_STR] > 1);
+    const auto mapped_to = [&](const std::string &ams_id) {
+        return std::count_if(ams_mapping_result.begin(), ams_mapping_result.end(), [&](const auto &row) {
+            return row.tray_id >= 0 && row.ams_id == ams_id;
+        });
+    };
+    return mapped_to(VIRTUAL_AMS_MAIN_ID_STR) > 1 || mapped_to(VIRTUAL_AMS_DEPUTY_ID_STR) > 1;
 }
 
 void SelectMachineDialog::load_option_vals(MachineObject *obj)
@@ -3855,8 +3883,8 @@ void SelectMachineDialog::on_send_print()
                     count = std::max(count,size_t(usage.filament_index) + 1);
                     uses.push_back({size_t(usage.filament_index),usage.material_type,usage.estimated_weight_mg});
                 }
-                ha_ticket = HaMaterialPrint::prepare(*usage_config,count,uses,obj_);
-                HaMaterialPrint::apply_mapping(*ha_ticket,m_filaments,m_ams_mapping_result);
+                const auto external = HaMaterialPrint::external_indices(m_ams_mapping_result, m_ext_change_assist);
+                ha_ticket = HaMaterialPrint::prepare(*usage_config,count,uses,obj_,external);
                 context.fixed_allocations.emplace();
                 for (const auto &row : ha_ticket->expected)
                     context.fixed_allocations->push_back({row.spool_uuid,int(row.project_index),row.estimated_mg});
@@ -3946,6 +3974,7 @@ void SelectMachineDialog::on_send_print()
     std::string ams_mapping_array2;
     std::string ams_mapping_info;
 
+    if (ha_ticket) HaMaterialPrint::apply_mapping(*ha_ticket,m_filaments,m_ams_mapping_result);
     get_ams_mapping_result(ams_mapping_array,ams_mapping_array2, ams_mapping_info);
 
     if (m_print_type == PrintFromType::FROM_NORMAL) {
@@ -4089,6 +4118,26 @@ void SelectMachineDialog::on_send_print()
         m_print_job->task_timelapse_use_internal = (m_timelapse_storage == "internal");
     }
 
+    const bool external_change = ha_ticket ? !ha_ticket->manual_external.empty() : m_ext_change_assist;
+    if (m_print_type == PrintFromType::FROM_NORMAL && obj_->printer_type == "N7" && external_change) {
+        const auto external = HaMaterialPrint::external_indices(m_ams_mapping_result, external_change);
+        const auto &bundle = *wxGetApp().preset_bundle;
+        for (const auto &row : m_ams_mapping_result) {
+            if (row.id < 0 || !external.count(static_cast<size_t>(row.id)))
+                continue;
+            const auto index = static_cast<size_t>(row.id);
+            std::string name = row.type;
+            if (index < bundle.filament_presets.size()) {
+                if (const auto *preset = bundle.filaments.find_preset(bundle.filament_presets[index]))
+                    name = HaMaterialProvider::display_name(bundle, index, *preset);
+            }
+            auto color = HaMaterialBinding::rgb(row.color);
+            if (color.size() != 6 || color.find_first_not_of("0123456789ABCDEF") != std::string::npos)
+                color.clear();
+            m_print_job->external_filaments.emplace(row.id, ExternalFilamentPlan::Filament{std::move(name), std::move(color)});
+        }
+    }
+
     m_print_job->set_print_config(
         MachineBedTypeString[0],
         (m_checkbox_list["bed_leveling"]->getValue() == "on"),
@@ -4096,7 +4145,7 @@ void SelectMachineDialog::on_send_print()
         false,
         timelapse_option,
         true,
-        m_ext_change_assist,
+        external_change,
         m_checkbox_list["bed_leveling"]->getValueInt(),
         m_checkbox_list["flow_cali"]->getValueInt(),
         m_checkbox_list["nozzle_offset_cali"]->getValueInt(),
@@ -4231,6 +4280,7 @@ void SelectMachineDialog::on_refresh(wxCommandEvent &event)
 {
     BOOST_LOG_TRIVIAL(info) << "m_printer_last_select: on_refresh";
     show_status(PrintDialogStatus::PrintStatusRefreshingMachineList);
+    m_pull_filament_pending = true;
     update_user_machine_list();
 }
 
@@ -4244,6 +4294,17 @@ void SelectMachineDialog::on_set_finish_mapping(wxCommandEvent &evt)
     if (selection_data_arr.size() == 8) {
         auto ams_colour      = wxColour(wxAtoi(selection_data_arr[0]), wxAtoi(selection_data_arr[1]), wxAtoi(selection_data_arr[2]), wxAtoi(selection_data_arr[3]));
         int  old_filament_id = (int) wxAtoi(selection_data_arr[5]);
+        const bool ha_external = HaMaterialProvider::enabled() && evt.GetInt() == VIRTUAL_TRAY_MAIN_ID;
+        if (ha_external) m_ha_external_choices.insert(old_filament_id);
+        else m_ha_external_choices.erase(old_filament_id);
+        if (ha_external) {
+            // The EXT occupant can be different from the project's selected HA roll.
+            const auto filament = std::find_if(m_filaments.begin(), m_filaments.end(), [&](const auto &row) {
+                return row.id == old_filament_id;
+            });
+            if (filament != m_filaments.end() && !filament->color.empty())
+                ams_colour = DevAmsTray::decode_color(filament->color);
+        }
         if (m_print_type == PrintFromType::FROM_NORMAL) {//todo:support sd card
             change_default_normal(old_filament_id, ams_colour);
             final_deal_edge_pixels_data(m_preview_thumbnail_data);
@@ -4254,7 +4315,7 @@ void SelectMachineDialog::on_set_finish_mapping(wxCommandEvent &evt)
         std::vector<wxColour> material_cols;
         std::vector<std::string> tray_cols;
         for (auto mapping_item : m_mapping_popup.m_mapping_item_list) {
-            if (mapping_item->m_tray_data.id == evt.GetInt()) {
+            if (!ha_external && mapping_item->m_tray_data.id == evt.GetInt()) {
                 ctype = mapping_item->m_tray_data.ctype;
                 material_cols = mapping_item->m_tray_data.material_cols;
                 for (auto col : mapping_item->m_tray_data.material_cols) {
@@ -4267,9 +4328,8 @@ void SelectMachineDialog::on_set_finish_mapping(wxCommandEvent &evt)
 
 
         for (auto i = 0; i < m_ams_mapping_result.size(); i++) {
-            if (m_ams_mapping_result[i].id == wxAtoi(selection_data_arr[5])) {
+            if (m_ams_mapping_result[i].id == old_filament_id) {
                 m_ams_mapping_result[i].tray_id = evt.GetInt();
-                auto ams_colour = wxColour(wxAtoi(selection_data_arr[0]), wxAtoi(selection_data_arr[1]), wxAtoi(selection_data_arr[2]), wxAtoi(selection_data_arr[3]));
                 wxString color = wxString::Format("#%02X%02X%02X%02X", ams_colour.Red(), ams_colour.Green(), ams_colour.Blue(), ams_colour.Alpha());
                 m_ams_mapping_result[i].color = color.ToStdString();
                 m_ams_mapping_result[i].ctype = ctype;
@@ -4290,7 +4350,6 @@ void SelectMachineDialog::on_set_finish_mapping(wxCommandEvent &evt)
             Material*        item = iter->second;
             MaterialItem *m = item->item;
             if (item->id == m_current_filament_id) {
-                auto ams_colour = wxColour(wxAtoi(selection_data_arr[0]), wxAtoi(selection_data_arr[1]), wxAtoi(selection_data_arr[2]), wxAtoi(selection_data_arr[3]));
                 m->set_ams_info(ams_colour, selection_data_arr[4], ctype, material_cols);
                 m->set_nozzle_info(get_mapped_nozzle_str(item->id));
             }
@@ -4660,6 +4719,7 @@ void SelectMachineDialog::on_selection_changed(wxCommandEvent &event)
 
         // Has changed machine unrecoverably
         m_check_flag = false;
+        m_pull_filament_pending = true;
     } else {
         BOOST_LOG_TRIVIAL(error) << "on_selection_changed dev_id not found";
         return;
@@ -4813,7 +4873,7 @@ static std::unordered_multimap<int, NozzleDef> s_get_slicing_extuder_nozzles()
             const auto& used_nozzles = nozzle_group_res->get_used_nozzles_in_extruder();
             for (const auto& used_nozzle : used_nozzles) {
                 NozzleDef nozzle_data;
-                nozzle_data.nozzle_diameter = std::stof(used_nozzle.diameter);
+                nozzle_data.nozzle_diameter = boost::lexical_cast<float>(used_nozzle.diameter);
                 nozzle_data.nozzle_flow_type = DevNozzle::ToNozzleFlowType(used_nozzle.volume_type);
                 if (used_nozzle.extruder_id == 0) {
                     used_extuder_nozzles.insert({ DEPUTY_EXTRUDER_ID, nozzle_data });
@@ -4921,7 +4981,7 @@ void SelectMachineDialog::CheckWarningRackStatus(MachineObject* obj_)
     for (const auto& slicing_nozzle : nozzle_vec) {
         try {
             NozzleDef data;
-            data.nozzle_diameter = std::stof(slicing_nozzle.diameter);
+            data.nozzle_diameter = boost::lexical_cast<float>(slicing_nozzle.diameter);
             data.nozzle_flow_type = DevNozzle::ToNozzleFlowType(slicing_nozzle.volume_type);
             need_nozzle_map[data]++;
         } catch (const std::exception& e) {
@@ -5182,6 +5242,18 @@ void SelectMachineDialog::update_show_status(MachineObject* obj_)
 
     reset_timeout();
 
+    // Orca: pull-mode agents only refresh their filament data when asked, so ask before the mapping uses it
+    if (m_pull_filament_pending) {
+        m_pull_filament_pending = false;
+        if (agent->get_filament_sync_mode() == FilamentSyncMode::pull) {
+            wxBusyCursor busy;
+            if (agent->fetch_filament_info(obj_->get_dev_id())) {
+                m_ams_mapping_result.clear();
+                m_check_flag = false;
+            }
+        }
+    }
+
     /*check print all*/
     if (!obj_->GetConfig()->SupportPrintAllPlates() && m_print_plate_idx == PLATE_ALL_IDX)
     {
@@ -5195,9 +5267,22 @@ void SelectMachineDialog::update_show_status(MachineObject* obj_)
         m_check_flag = true;
     }
 
-    /*do ams mapping if no ams result*/
-    if (m_ams_mapping_result.empty()) {
-        do_ams_mapping(obj_, true);
+    const bool ha_mapping = HaMaterialProvider::enabled();
+    const auto ha_generation = ha_mapping ? HaMaterialProvider::display_generation() : 0;
+    const auto live_mapping = ha_mapping ? HaMaterialPrint::live_mapping_signature(obj_) : std::string{};
+    const auto now = std::chrono::steady_clock::now();
+    const bool retry_ha_mapping = ha_mapping && !m_mapping_popup.IsShown() &&
+        (live_mapping != m_ha_live_mapping || ha_generation != m_ha_mapping_generation ||
+         (m_ha_mapping_retry_at && now >= *m_ha_mapping_retry_at));
+    if (m_ams_mapping_result.empty() || retry_ha_mapping) {
+        if (m_ams_mapping_result.empty()) m_ha_external_choices.clear();
+        const bool mapped = do_ams_mapping(obj_, true);
+        if (ha_mapping) {
+            m_ha_live_mapping = live_mapping;
+            m_ha_mapping_generation = ha_generation;
+            if (mapped) m_ha_mapping_retry_at.reset();
+            else m_ha_mapping_retry_at = now + std::chrono::seconds(2);
+        }
         update_filament_change_count();
     }
 
@@ -5212,9 +5297,10 @@ void SelectMachineDialog::update_show_status(MachineObject* obj_)
         m_label_ext_change_assist->Hide();
     }
     /*check external change assist*/
-    if(!m_ams_mapping_result.empty() && is_enable_external_change_assist(m_ams_mapping_result)){
+    if(is_support_mutile_color && is_enable_external_change_assist(m_ams_mapping_result)){
         m_check_ext_change_assist->Enable(true);
     }else{
+        m_ext_change_assist = false;
         m_check_ext_change_assist->SetValue(false);
         m_check_ext_change_assist->Enable(false);
     }
@@ -6813,6 +6899,7 @@ bool SelectMachineDialog::Show(bool show)
 
 void SelectMachineDialog::show_init() {
     m_ams_mapping_result.clear();
+    m_pull_filament_pending = true;
 }
 
 SelectMachineDialog::~SelectMachineDialog()
@@ -7414,7 +7501,9 @@ static wxString _get_tips(MachineObject* obj_)
 
     wxString ext_diameter;
     if (obj_->GetExtderSystem()->GetTotalExtderCount() == 1) {
-        ext_diameter += format_nozzle_diameter(obj_->GetExtderSystem()->GetNozzleDiameter(0));
+        // A nozzle the printer hasn't reported shows no size rather than "Unknown"
+        if (const float diameter = obj_->GetExtderSystem()->GetNozzleDiameter(0); diameter > 0.0f)
+            ext_diameter += format_nozzle_diameter(diameter);
     } else if (obj_->GetExtderSystem()->GetTotalExtderCount() == 2) {
         ext_diameter += format_nozzle_diameter(obj_->GetExtderSystem()->GetNozzleDiameter(1));//Left
         ext_diameter += "/";
@@ -7438,13 +7527,8 @@ void PrinterInfoBox::SetPrinters(const std::vector<MachineObject*>& sorted_print
     std::vector<DropDown::Item> drop_items;
     for (MachineObject* obj : sorted_printers)
     {
-        wxString shown_dev_name = wxString::FromUTF8(obj->get_dev_name());
-        if (obj->is_lan_mode_printer()) {
-            shown_dev_name += _L("(LAN)");
-        }
-
         DropDown::Item drop_item;
-        drop_item.text = shown_dev_name;
+        drop_item.text = get_shown_printer_name(obj);
         drop_item.text_static_tips = _get_tips(obj);
 
         // update image

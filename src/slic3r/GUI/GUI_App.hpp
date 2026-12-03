@@ -16,6 +16,7 @@
 #include "libslic3r/Technologies.hpp"
 #include "libslic3r/Semver.hpp"
 #include <memory>
+#include <optional>
 #include <set>
 #include <string>
 #include "ConfigWizardTypes.hpp"
@@ -423,6 +424,7 @@ public:
     HMSQuery* get_hms_query() { return hms_query; }
     NetworkAgent* getAgent() { return m_agent; }
     FilamentInventoryService &filament_inventory();
+    void observe_external_filament_load(MachineObject &machine, std::optional<int> running_load_line);
     // Version that wrote the app config before this run; empty when there was no app config.
     const boost::optional<Semver>& last_config_version() const { return m_last_config_version; }
 
@@ -735,6 +737,9 @@ public:
     void            open_preferences(PreferencesTab tab, const std::string& highlight_option = std::string());
     void            open_presetbundledialog(size_t open_on_tab = 0, const std::string& highlight_option = std::string());
     void            open_plugins_dialog(size_t open_on_tab = 0, const std::string& highlight_option = std::string());
+    // Called on the GUI thread after an audit prompt stores a grant outside the Plugins dialog.
+    // Refreshes an existing dialog instance; never creates or raises it.
+    void            notify_plugin_permissions_changed(const std::string& plugin_key);
     // Dialog-free plugin actions used by the speed dial: they never require the Plugins dialog to be open.
     void            refresh_plugins();
     void            install_local_plugin();

@@ -348,7 +348,6 @@ if(FLATPAK)
     # also, yes, this reduces CI by not needing to vendor certain deps
     find_package(ZLIB)
     find_package(PNG)
-    find_package(EXPAT)
     find_package(CURL)
     find_package(JPEG)
     find_package(OpenSSL 1.1...<3.2)
@@ -366,10 +365,19 @@ if (NOT PNG_FOUND)
     set(PNG_PKG dep_PNG)
 endif ()
 set(EXPAT_PKG "")
-find_package(EXPAT)
-if (NOT EXPAT_FOUND)
+if (WIN32 OR APPLE)
+    # A system lookup here can resolve an old SDK libexpat without the
+    # entity-amplification guard, so always build the pinned copy.
     include(EXPAT/EXPAT.cmake)
     set(EXPAT_PKG dep_EXPAT)
+else ()
+    # Anything older than the pinned version is built by the EXPAT dep, so every
+    # platform links the same parser.
+    find_package(EXPAT 2.10.0)
+    if (NOT EXPAT_FOUND)
+        include(EXPAT/EXPAT.cmake)
+        set(EXPAT_PKG dep_EXPAT)
+    endif ()
 endif ()
 
 # The order of includes respects the dependencies between libraries
@@ -451,8 +459,14 @@ execute_process(
 # Will output "true" and have a 0 return code if within a git repo
 if((REV_PARSE_RESULT EQUAL 0) AND (REV_PARSE_OUTPUT STREQUAL "true"))
     set(IN_GIT_REPO TRUE)
-    # Find relative path from root to source used for adjusting patch command
+    # Find the path from the repository root to the dependency build tree. Git
+    # apply needs --directory only while that tree is inside this repository;
+    # an external build tree is already patched from its ExternalProject source
+    # directory, and a leading ../ path cannot be normalized as a Git prefix.
     file(RELATIVE_PATH BINARY_DIR_REL  ${CMAKE_SOURCE_DIR}/.. ${CMAKE_BINARY_DIR})
+    if(NOT IS_ABSOLUTE "${BINARY_DIR_REL}" AND NOT BINARY_DIR_REL MATCHES "^\\.\\.[/\\\\]")
+        set(BINARY_DIR_IN_GIT_REPO TRUE)
+    endif ()
 endif ()
 
 include(OCCT/OCCT.cmake)

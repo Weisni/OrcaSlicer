@@ -46,6 +46,10 @@ class Consumption:
             self.event(db, 'observed_progress', data)
 
     def cancelled_estimate(self, db, ident):
+        intent = db.execute('SELECT bindings FROM provider_dispatch WHERE job_uuid=?', (ident,)).fetchone()
+        # Progress cannot establish which manually swapped roll supplied filament.
+        if intent and any(binding.get('manual_external') is True for binding in json.loads(intent['bindings'])):
+            return None
         row = db.execute("SELECT data FROM events WHERE kind='observed_progress' AND json_extract(data,'$.uuid')=? ORDER BY id DESC LIMIT 1",(ident,)).fetchone()
         if not row:
             return None

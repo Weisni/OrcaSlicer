@@ -88,6 +88,9 @@
 #include "../Utils/NetworkAgentFactory.hpp"
 #include <wx/sizer.h>
 #include <nlohmann/json.hpp>
+#ifdef __WXGTK3__
+#include <gtk/gtk.h>
+#endif
 #ifdef __WXOSX__
 #define wxOSX true
 #else
@@ -103,12 +106,11 @@ wxString double_to_string(double const value, const int max_precision /*= 4*/)
 
 	wxString s = wxNumberFormatter::ToString(value, max_precision, wxNumberFormatter::Style_None);
 
-	// The following code comes from wxNumberFormatter::RemoveTrailingZeroes(wxString& s)
-	// with the exception that here one sets the decimal separator explicitely to dot.
+	// The following code comes from wxNumberFormatter::RemoveTrailingZeroes(wxString& s).
     // If number is in scientific format, trailing zeroes belong to the exponent and cannot be removed.
     if (s.find_first_of("eE") == wxString::npos) {
-        char dec_sep = is_decimal_separator_point() ? '.' : ',';
-        const size_t posDecSep = s.find(dec_sep);
+        // The separator ToString() wrote, from the UI locale, which can differ from the C locale's.
+        const size_t posDecSep = s.find(wxNumberFormatter::GetDecimalSeparator());
 	    // No decimal point => removing trailing zeroes irrelevant for integer number.
 	    if (posDecSep != wxString::npos) {
 		    // Find the last character to keep.
@@ -124,6 +126,14 @@ wxString double_to_string(double const value, const int max_precision /*= 4*/)
 	}
 
     return s;
+}
+
+bool string_to_double_any_separator(wxString str, double* value)
+{
+    // The text may carry the UI locale's separator or the C locale's, and the two can differ.
+    const char dec_sep = is_decimal_separator_point() ? '.' : ',';
+    str.Replace(dec_sep == '.' ? ',' : '.', dec_sep, false);
+    return str.ToDouble(value);
 }
 
 wxString get_thumbnail_string(const Vec2d& value)
@@ -356,44 +366,12 @@ void Field::PostInitialize()
 
 	BUILD();
 
-	// For the mode, when settings are in non-modal dialog, neither dialog nor tabpanel doesn't receive wxEVT_KEY_UP event, when some field is selected.
-	// So, like a workaround check wxEVT_KEY_UP event for the Filed and switch between tabs if Ctrl+(1-4) was pressed
     if (getWindow()) {
         if (m_opt.readonly) {
             this->disable();
         } else {
             this->enable();
         }
-		getWindow()->Bind(wxEVT_KEY_UP, [](wxKeyEvent& evt) {
-		    if ((evt.GetModifiers() & wxMOD_CONTROL) != 0) {
-			    int tab_id = -1;
-			    switch (evt.GetKeyCode()) {
-			    case '1': { tab_id = 0; break; }
-			    case '2': { tab_id = 1; break; }
-				case '3': { tab_id = 2; break; }
-				case '4': { tab_id = 3; break; }
-#ifdef __APPLE__
-				case 'f':
-#else /* __APPLE__ */
-				case WXK_CONTROL_F:
-#endif /* __APPLE__ */
-                case 'F': {
-                    //wxGetApp().plater()->search(false, Preset::TYPE_MODEL, nullptr, nullptr);
-                    break;
-                }
-			    default: break;
-			    }
-			    if (tab_id >= 0) {
-					static constexpr const char* kShortcutTabIds[] = {TAB_ID_HOME, TAB_ID_PREPARE, TAB_ID_PREVIEW, TAB_ID_MONITOR};
-					wxGetApp().mainframe->select_tab(kShortcutTabIds[tab_id]);
-				}
-				if (tab_id > 0)
-					// tab panel should be focused for correct navigation between tabs
-				    wxGetApp().tab_panel()->SetFocus();
-		    }
-
-		    evt.Skip();
-	    }, getWindow()->GetId());
     }
 }
 
@@ -872,6 +850,46 @@ void release_window_pools()
     spools2.clear();
 }
 
+#ifdef __WXGTK3__
+// GtkTextLayout caches one rendered line. wxGTK swaps a multiline control to a
+// temporary buffer while frozen, so changing the value during a frozen settings
+// rebuild can leave that cache pointing at a freed line. A later cursor redraw,
+// including one triggered by a modal import dialog, then dereferences it.
+class MultilineTextCtrl : public wxTextCtrl
+{
+public:
+    using wxTextCtrl::wxTextCtrl;
+
+protected:
+    void DoFreeze() override
+    {
+        wxTextCtrl::DoFreeze();
+        drop_stale_line_display();
+    }
+
+    void DoThaw() override
+    {
+        wxTextCtrl::DoThaw();
+        drop_stale_line_display();
+    }
+
+private:
+    void drop_stale_line_display()
+    {
+        GtkWidget *widget = GetConnectWidget();
+        if (widget == nullptr || !GTK_IS_TEXT_VIEW(widget))
+            return;
+        GtkTextView *view = GTK_TEXT_VIEW(widget);
+        GtkTextIter  start;
+        gtk_text_buffer_get_start_iter(gtk_text_view_get_buffer(view), &start);
+        GdkRectangle location;
+        gtk_text_view_get_iter_location(view, &start, &location);
+    }
+};
+#else
+using MultilineTextCtrl = wxTextCtrl;
+#endif
+
 template<typename T>
 struct Builder
 {
@@ -1023,7 +1041,7 @@ void TextCtrl::BUILD() {
 
 	// BBS: new param ui style
     // const long style = m_opt.multiline ? wxTE_MULTILINE : wxTE_PROCESS_ENTER/*0*/;
-    static Builder<wxTextCtrl> builder1;
+    static Builder<MultilineTextCtrl> builder1;
     static Builder<::TextInput> builder2;
     auto temp = m_opt.multiline
         ? (wxWindow*)builder1.build(m_parent, wxID_ANY, "", wxDefaultPosition, size, wxTE_MULTILINE)
@@ -2922,8 +2940,8 @@ void PointCtrl::set_value(const boost::any& value, bool change_event)
 boost::any& PointCtrl::get_value()
 {
 	double x, y;
-	if (!x_textctrl->GetValue().ToDouble(&x) ||
-		!y_textctrl->GetValue().ToDouble(&y))
+	if (!string_to_double_any_separator(x_textctrl->GetValue(), &x) ||
+		!string_to_double_any_separator(y_textctrl->GetValue(), &y))
 	{
 		set_value(m_value.empty() ? Vec2d(0.0, 0.0) : m_value, true);
         show_error(m_parent, _L("Invalid numeric."));

@@ -6,7 +6,7 @@ from .nfc import NfcBroker, AccountNfcBroker
 MODULE_URL = '/quack-materials/nfc.js?v=20261007.3'
 
 
-async def async_setup_nfc(hass, inventory):
+async def async_setup_nfc(hass, inventory, optional_nfc_scan=None):
     from homeassistant.components.http import HomeAssistantView
     from homeassistant.components.frontend import add_extra_js_url
     from homeassistant.helpers.storage import Store
@@ -172,6 +172,8 @@ async def async_setup_nfc(hass, inventory):
         snapshot = await hass.async_add_executor_job(inventory.management_snapshot)
         if not any(row['uuid'] == roll for row in snapshot['spools']):
             return  # Leave unrelated HA tags and automations alone.
+        if optional_nfc_scan is not None and await optional_nfc_scan(owner, roll):
+            return  # An explicitly opened check verifies identity without assigning a slot.
         async with lock:
             broker.scan(device_id, roll, event_id=event.context.id,
                         fired_at=event.time_fired.timestamp())

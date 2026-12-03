@@ -3,6 +3,7 @@
 #include "libslic3r/Config.hpp"
 #include "libslic3r/CustomGCode.hpp"
 #include "libslic3r/Exception.hpp"
+#include "libslic3r/BeltTransform.hpp"
 #include "libslic3r/BoundingBox.hpp"
 #include "libslic3r/CommonDefs.hpp"
 #include "ExtrusionEntity.hpp"
@@ -36,6 +37,7 @@
 #include <boost/filesystem/path.hpp>
 
 #include <cstddef>
+#include <cstdint>
 #include <cmath>
 #include <exception>
 #include <deque>
@@ -1318,7 +1320,7 @@ void GCodeProcessor::run_post_process()
                         char buf[128];
                         sprintf(buf, "; estimated first layer printing time (%s mode) = %s\n",
                                 (mode == PrintEstimatedStatistics::ETimeMode::Normal) ? "normal" : "silent",
-                                get_time_dhms(machine.prepare_time).c_str());
+                                get_time_dhms(machine.first_layer_time).c_str());
                         export_line.append_line(buf);
                         processed = true;
                     }
@@ -2838,7 +2840,7 @@ void GCodeProcessor::register_commands()
         {"G3", [this](const GCodeReader::GCodeLine& line) { process_G2_G3(line, false); }}, // Move
         {"G4", [this](const GCodeReader::GCodeLine& line) { process_G4(line); }}, // Delay
 
-        {"G10", [this](const GCodeReader::GCodeLine& line) { process_G10(line); }}, // Retract
+        {"G10", [this](const GCodeReader::GCodeLine& line) { process_G10(line); }}, // Retract, or set tool temperature on RepRapFirmware
         {"G11", [this](const GCodeReader::GCodeLine& line) { process_G11(line); }}, // Unretract
 
         {"G20", [this](const GCodeReader::GCodeLine& line) { process_G20(line); }}, // Set Units to Inches
@@ -3011,11 +3013,33 @@ bool GCodeProcessor::check_multi_extruder_gcode_valid(const int                 
     } else
         plate_printable_bbox.defined = false; //when this is used, the printable area config was missing, something wrong
 
+    std::vector<BoundingBox> unprintable_bboxes;
+    for (const Polygons &polys : unprintable_areas)
+        unprintable_bboxes.emplace_back(get_extents(polys));
+    // Bit i is set when the path's box reaches extruder i's unprintable region. An area inset on two
+    // adjacent sides or more leaves an L-, U- or frame-shaped region with a bed-sized bounding box, so
+    // the region's box only pre-filters. The path's box is grown so edge contact still counts and a
+    // straight path still has an area, then moved off the plate into the regions' bed coordinates.
+    auto unprintable_extruders = [&unprintable_areas, &unprintable_bboxes, &plate_offset](const BoundingBox &path_bbox) {
+        BoundingBox bbox = path_bbox.inflated(SCALED_EPSILON);
+        bbox.translate(-plate_offset);
+        uint64_t mask = 0;
+        for (size_t i = 0; i < unprintable_areas.size(); ++i)
+            if (!unprintable_areas[i].empty() && unprintable_bboxes[i].overlap(bbox) &&
+                !intersection(unprintable_areas[i], bbox.polygon()).empty())
+                mask |= uint64_t(1) << i;
+        return mask;
+    };
+
     for (auto obj_iter = gcode_path_pos.begin(); obj_iter != gcode_path_pos.end(); ++obj_iter) {
         int                                object_label_id = obj_iter->first;
         const std::map<int, GCodePosInfo> &path_pos        = obj_iter->second;
         for (auto iter = path_pos.begin(); iter != path_pos.end(); ++iter) {
             int extruder_id = filament_map[iter->first] - 1;
+            // A filament map entry of 0 names no extruder, and the errors below are listed under the
+            // filament's extruder, so leave that filament unchecked.
+            if (extruder_id < 0)
+                continue;
             Points iter_points;//temp points
             iter_points.insert(iter_points.end(), iter->second.pos.begin(), iter->second.pos.end());// put object/wipetower extrude position in
             Polygon     path_poly(iter_points);
@@ -3061,20 +3085,16 @@ bool GCodeProcessor::check_multi_extruder_gcode_valid(const int                 
                 //BoundingBox bbox_custom = path_poly_custom.bounding_box();
                 //bbox_custom.offset(-scale_(1.0)); // Narrow the range to provide a tolerance for the custom gcode
                 //bbox.merge(bbox_custom);          // merge the custom gcode pos with other pos*/
+                const uint64_t unprintable_mask = unprintable_extruders(bbox);
                 // check printable area
-                // Simplified use bounding_box, Accurate calculation is not efficient
-                if ((extruder_id < unprintable_areas.size()) && !unprintable_areas[extruder_id].empty())
-                    for (Polygon poly : unprintable_areas[extruder_id]) {
-                        poly.translate(plate_offset);
-                        if (poly.bounding_box().overlap(bbox)) {
-                            m_result.gcode_check_result.error_code |= 1;
-                            std::pair<int, int>         filament_to_object_id;
-                            filament_to_object_id.first = iter->first;
-                            filament_to_object_id.second = object_label_id;
-                            m_result.gcode_check_result.print_area_error_infos[extruder_id].push_back(filament_to_object_id);
-                            valid = false;
-                        }
-                    }
+                if ((extruder_id < unprintable_areas.size()) && (unprintable_mask & (uint64_t(1) << extruder_id))) {
+                    m_result.gcode_check_result.error_code |= 1;
+                    std::pair<int, int>         filament_to_object_id;
+                    filament_to_object_id.first = iter->first;
+                    filament_to_object_id.second = object_label_id;
+                    m_result.gcode_check_result.print_area_error_infos[extruder_id].push_back(filament_to_object_id);
+                    valid = false;
+                }
 
                 // check printable height
                 if (!m_belt_printer && (extruder_id < printable_heights.size()) && (iter->second.max_print_z > printable_heights[extruder_id])) {
@@ -3083,18 +3103,11 @@ bool GCodeProcessor::check_multi_extruder_gcode_valid(const int                 
                     filament_to_object_id.first  = iter->first;
                     filament_to_object_id.second = object_label_id;
                     m_result.gcode_check_result.print_height_error_infos[extruder_id].push_back(filament_to_object_id);
-                    m_result.limit_filament_maps[iter->first] |= (1 << extruder_id);
+                    m_result.limit_filament_maps[iter->first] |= uint64_t(1) << extruder_id;
                     valid = false;
                 }
 
-                for (int i = 0; i < unprintable_areas.size(); ++i) {
-                    for (Polygon poly : unprintable_areas[i]) {
-                        poly.translate(plate_offset);
-                        if (!poly.bounding_box().overlap(bbox)) continue;
-
-                        m_result.limit_filament_maps[iter->first] |= (1 << i);
-                    }
-                }
+                m_result.limit_filament_maps[iter->first] |= unprintable_mask;
             }
         }
     }
@@ -3103,7 +3116,7 @@ bool GCodeProcessor::check_multi_extruder_gcode_valid(const int                 
     for (int extruder_id = 0; extruder_id < unprintable_filament_types.size(); ++extruder_id) {
         const std::set<int> &filament_ids = unprintable_filament_types[extruder_id];
         for (int filament_id : filament_ids) {
-            m_result.limit_filament_maps[filament_id] |= (1 << extruder_id);
+            m_result.limit_filament_maps[filament_id] |= uint64_t(1) << extruder_id;
         }
     };
 
@@ -3249,6 +3262,8 @@ void GCodeProcessor::apply_config(const PrintConfig& config)
     m_machine_frame_transform.init_from_config(config);
     m_result.machine_frame_transform_active = m_machine_frame_transform.is_active();
     m_belt_printer = config.belt_printer.value;
+    m_belt_linear  = m_belt_printer ? std::optional<Matrix3d>(BeltTransformPipeline::build_gcode_back_transform(config).linear()) :
+                                      std::nullopt;
 
     auto filament_maps = config.option<ConfigOptionInts>("filament_map");
     if (filament_maps != nullptr) {
@@ -3285,6 +3300,7 @@ void GCodeProcessor::apply_config(const DynamicPrintConfig& config)
     // a belt printer is selected switches the preview's belt view off, and a belt file
     // loaded on another printer brings its own tilt, remaps and bed along.
     m_belt_render_config.clear();
+    m_belt_linear.reset();
     {
         const auto *belt = config.option<ConfigOptionBool>("belt_printer");
         if (belt != nullptr) {
@@ -3299,10 +3315,15 @@ void GCodeProcessor::apply_config(const DynamicPrintConfig& config)
             // The Rev remaps mirror inside the build volume, so the designed view needs
             // the bed the file was sliced for. Only a belt file may override it.
             static const char *bed_keys[] = { "printable_area", "printable_height" };
-            if (belt->value)
+            if (belt->value) {
                 for (const char *key : bed_keys)
                     if (const ConfigOption *opt = config.option(key); opt != nullptr)
                         m_belt_render_config.set_key_value(key, opt->clone());
+                // The preview maps the file by these keys as well.
+                FullPrintConfig belt_config;
+                belt_config.apply(m_belt_render_config, true);
+                m_belt_linear = BeltTransformPipeline::build_gcode_back_transform(belt_config).linear();
+            }
         }
     }
 
@@ -3743,6 +3764,7 @@ void GCodeProcessor::reset()
     m_travel_dist = 0.0f;
     m_fan_speed = 0.0f;
     m_z_offset = 0.0f;
+    m_pressure_advance = 0.0f;
 
     m_extrusion_role = erNone;
 
@@ -5418,6 +5440,13 @@ void GCodeProcessor::process_G1(const std::array<std::optional<double>, 4>& axes
         if (!is_extrusion_only_move(delta_pos))
             curr.enter_direction = curr.enter_direction / norm;
         curr.exit_direction = curr.enter_direction;
+        // Orca: a smooth arc meets the moves around it along its tangents, not along its end chords.
+        if (m_smooth_arc) {
+            if (m_smooth_arc->first_chord)
+                curr.enter_direction = m_smooth_arc->start_tangent;
+            if (m_smooth_arc->last_chord)
+                curr.exit_direction = m_smooth_arc->end_tangent;
+        }
         curr.jd_unit_vec = Vec4f(static_cast<float>(delta_pos[X]),
                                  static_cast<float>(delta_pos[Y]),
                                  static_cast<float>(delta_pos[Z]),
@@ -5440,7 +5469,11 @@ void GCodeProcessor::process_G1(const std::array<std::optional<double>, 4>& axes
 
         //BBS: limite the cruise according to centripetal acceleration
         //Only need to handle when both prev and curr segment has movement in x-y plane
-        if (m_flavor != gcfKlipper && (prev.exit_direction(0) != 0.0f || prev.exit_direction(1) != 0.0f) &&
+        // Orca: a smooth arc takes its own radius. The estimate below would read the turn from the previous
+        // move into the arc's first chord as its curvature.
+        if (m_smooth_arc)
+            curr.feedrate = std::min(curr.feedrate, std::sqrt(get_acceleration(static_cast<PrintEstimatedStatistics::ETimeMode>(i)) * m_smooth_arc->radius));
+        else if (m_flavor != gcfKlipper && (prev.exit_direction(0) != 0.0f || prev.exit_direction(1) != 0.0f) &&
             (curr.enter_direction(0) != 0.0f || curr.enter_direction(1) != 0.0f)) {
             Vec3f v1 = prev.exit_direction;
             v1(2, 0) = 0.0f;
@@ -5561,7 +5594,10 @@ void GCodeProcessor::process_G1(const std::array<std::optional<double>, 4>& axes
 
         // calculates block entry feedrate
         float vmax_junction = use_junction_deviation ? vmax_junction_jd : curr.safe_feedrate;
-        if (!use_junction_deviation && has_prev_move) {
+        // Orca: the chords of a smooth arc do not meet at jerk limited corners.
+        if (!use_junction_deviation && has_prev_move && m_smooth_arc && !m_smooth_arc->first_chord)
+            vmax_junction = std::min(prev.feedrate, block.feedrate_profile.cruise);
+        else if (!use_junction_deviation && has_prev_move) {
             bool prev_speed_larger = prev.feedrate > block.feedrate_profile.cruise;
             float smaller_speed_factor = prev_speed_larger ? (block.feedrate_profile.cruise / prev.feedrate) : (prev.feedrate / block.feedrate_profile.cruise);
             // Pick the smaller of the nominal speeds. Higher speed shall not be achieved at the junction during coasting.
@@ -6199,6 +6235,14 @@ void GCodeProcessor::process_G2_G3(const GCodeReader::GCodeLine& line, bool cloc
         return ret;
     };
 
+    // Orca: see m_smooth_arc. Other firmware splits an arc into segments it plans like any other moves.
+    if (s_IsBBLPrinter && m_flavor != gcfKlipper) {
+        const auto tangent = [clockwise](const Vec3d& radial) {
+            return Vec3f(clockwise ? Vec3f(radial.y(), -radial.x(), 0.0f) : Vec3f(-radial.y(), radial.x(), 0.0f)).normalized();
+        };
+        m_smooth_arc = SmoothArc{ float(arc.start_radius()), tangent(rel_arc_start), tangent(rel_arc_end), true, false };
+    }
+
     auto internal_only_g1_line = [this](const AxisCoords& target, bool has_z, const std::optional<float>& feedrate,
         const std::optional<float>& extrusion, const std::optional<unsigned int>& remaining_internal_g1_lines = std::nullopt) {
           std::array<std::optional<double>, 4> g1_axes = { target[X], target[Y], std::nullopt, std::nullopt };
@@ -6209,7 +6253,11 @@ void GCodeProcessor::process_G2_G3(const GCodeReader::GCodeLine& line, bool cloc
               g1_axes[E] = target[E];
           if (feedrate.has_value())
               g1_feedrate = (double)*feedrate / MMMIN_TO_MMSEC;
+          if (m_smooth_arc)
+              m_smooth_arc->last_chord = !remaining_internal_g1_lines.has_value();
           process_G1(g1_axes, g1_feedrate, G1DiscretizationOrigin::G2G3, remaining_internal_g1_lines);
+          if (m_smooth_arc)
+              m_smooth_arc->first_chord = false;
     };
 
     if (m_flavor == gcfMarlinFirmware) {
@@ -6347,6 +6395,8 @@ void GCodeProcessor::process_G2_G3(const GCodeReader::GCodeLine& line, bool cloc
         internal_only_g1_line(adjust_target(end_position, prev_target), arc.delta_z() != 0.0, (segments == 1) ? feedrate : std::nullopt, extrusion);
     }
 
+    m_smooth_arc.reset();
+
     // Internal linearized arc segments inherit the arc's starting certainty.
     // Only the original absolute command may establish a newly known endpoint.
     update_position_known_from_move(line);
@@ -6377,6 +6427,20 @@ void GCodeProcessor::process_G29(const GCodeReader::GCodeLine& line)
 
 void GCodeProcessor::process_G10(const GCodeReader::GCodeLine& line)
 {
+    // Orca: RepRapFirmware's G10 with parameters sets tool temperatures, offsets or workplaces, only a bare G10 retracts
+    if (m_flavor == gcfRepRapFirmware &&
+        (line.has('P') || line.has('R') || line.has('S') || line.has('L') || line.has_x() || line.has_y() || line.has_z())) {
+        float new_temp;
+        if (line.has_value('S', new_temp)) {
+            float tool;
+            const int filament_id = line.has_value('P', tool) ? static_cast<int>(tool) : get_filament_id();
+            // Orca: RRF turns a heater off with a negative temperature
+            if (filament_id >= 0 && filament_id < static_cast<int>(m_extruder_temps.size()))
+                m_extruder_temps[filament_id] = std::max(new_temp, 0.f);
+        }
+        return;
+    }
+
     // Emulate G1 retract, decrement G1 count as it's will be incremented in process_G1, but it's fake G1
     GCodeReader::GCodeLine g10;
     g10.set(Axis::E, -this->m_parser.config().retraction_length.get_at(m_extruder_id));
@@ -7596,12 +7660,28 @@ void GCodeProcessor::store_move_vertex(EMoveType type, EMovePathType path_type, 
     }
 }
 
-void GCodeProcessorResult::ObjectMass::add(const Sum &sum, const BoundingBoxf3 &extent, size_t layer)
+void GCodeProcessorResult::ObjectMass::add(const Sum &sum, const BoundingBoxf3 &extent, const BoundingBoxf3 &belt_extent, size_t layer)
 {
     box.merge(extent);
+    belt_box.merge(belt_extent);
     if (printed_up_to_layer.size() <= layer)
         printed_up_to_layer.resize(layer + 1);
     printed_up_to_layer[layer].add(sum);
+}
+
+void GCodeProcessorResult::ObjectMass::transform(const Transform3d &trafo)
+{
+    const Matrix3d linear      = trafo.linear();
+    const Vec3d    translation = trafo.translation();
+    for (Sum &sum : printed_up_to_layer) {
+        const Vec3d moment = linear * sum.moment;
+        sum.set_second_moments(linear * sum.second_moments() * linear.transpose() + moment * translation.transpose() +
+                               translation * moment.transpose() + sum.mass * translation * translation.transpose());
+        sum.moment = moment + sum.mass * translation;
+    }
+    box = belt_box;
+    if (box.defined)
+        box.translate(translation);
 }
 
 void GCodeProcessor::add_object_mass(int filament_id, float volume)
@@ -7618,26 +7698,40 @@ void GCodeProcessor::add_object_mass(int filament_id, float volume)
     const Vec3d offset      = Vec3d(m_x_offset, m_y_offset, -m_z_offset) - half_height + m_extruder_offsets[filament_id].cast<double>();
     const Vec3d start       = Vec3d(m_start_position[X], m_start_position[Y], m_start_position[Z]) + offset;
     const Vec3d end         = Vec3d(m_end_position[X], m_end_position[Y], m_end_position[Z]) + offset;
-    // The second moments of a uniform segment.
-    const GCodeProcessorResult::ObjectMass::Sum sum{ mass, double(volume), 0.5 * mass * (start + end),
-                                                     mass / 3. * (start.cwiseProduct(start) + start.cwiseProduct(end) + end.cwiseProduct(end)) };
+    // The second moments of a uniform segment, m (2 s s^T + s e^T + e s^T + 2 e e^T) / 6: its diagonal, and the entries for
+    // the axis pairs xy, xz and yz.
+    const auto lhs = [](const Vec3d &v) { return Vec3d(v.x(), v.x(), v.y()); };
+    const auto rhs = [](const Vec3d &v) { return Vec3d(v.y(), v.z(), v.z()); };
+    const GCodeProcessorResult::ObjectMass::Sum sum{
+        mass, double(volume), 0.5 * mass * (start + end),
+        mass / 3. * (start.cwiseProduct(start) + start.cwiseProduct(end) + end.cwiseProduct(end)),
+        mass / 6. * (2. * lhs(start).cwiseProduct(rhs(start)) + lhs(start).cwiseProduct(rhs(end)) + lhs(end).cwiseProduct(rhs(start)) +
+                     2. * lhs(end).cwiseProduct(rhs(end))) };
     // Of the bead's center line and its height, as its width is only estimated. Merged, as a wall along an axis is flat.
     BoundingBoxf3 extent;
     extent.merge(start.cwiseMin(end) - half_height);
     extent.merge(start.cwiseMax(end) + half_height);
+    BoundingBoxf3 belt_extent;
+    if (m_belt_linear) {
+        const Vec3d belt_start       = *m_belt_linear * start;
+        const Vec3d belt_end         = *m_belt_linear * end;
+        const Vec3d belt_half_height = (*m_belt_linear * half_height).cwiseAbs();
+        belt_extent.merge(belt_start.cwiseMin(belt_end) - belt_half_height);
+        belt_extent.merge(belt_start.cwiseMax(belt_end) + belt_half_height);
+    }
     const bool   part  = role != erBrim && !is_support(role);
     const size_t layer = std::max<unsigned int>(1, m_layer_id) - 1;
 
-    m_result.plate_mass.add(sum, extent, layer);
+    m_result.plate_mass.add(sum, extent, belt_extent, layer);
     // The brim belongs to the plate alone.
     if (role == erBrim || !m_mass_locator)
         return;
-    const auto add = [&sum, &extent, layer](std::vector<GCodeProcessorResult::ObjectMass> &masses, int index) {
+    const auto add = [&sum, &extent, &belt_extent, layer](std::vector<GCodeProcessorResult::ObjectMass> &masses, int index) {
         if (index < 0)
             return;
         if (masses.size() <= size_t(index))
             masses.resize(index + 1);
-        masses[index].add(sum, extent, layer);
+        masses[index].add(sum, extent, belt_extent, layer);
     };
     // At the nozzle's height, which the layers print at.
     const MassLocation location = m_mass_locator(0.5 * (start + end) + half_height, !part);

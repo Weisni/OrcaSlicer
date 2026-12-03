@@ -47,6 +47,67 @@ TEST_CASE("HA print preflight resolves UUID to the actual current HT slot", "[Ha
     CHECK(result[0].estimated_mg==1200);
 }
 
+TEST_CASE("HA dialog mapping keeps mounted rolls when some project rolls are not mounted", "[HaMaterialBinding][Regression]")
+{
+    auto bound = bindings();
+    bound.push_back({roll_b, source, "duck-poop-demo"});
+    bound.push_back({});
+    const std::vector<Usage> usages{{0, "PLA"}, {1, "PLA"}, {2, "PLA"}};
+    const auto snapshot = binding_snapshot();
+    const auto live = live_slots();
+    const auto result = preflight(bound, usages, snapshot, source, "P2S", "P2S", live, {}, {}, true);
+    REQUIRE(result.size() == 1);
+    CHECK(result.front().project_index == 0);
+    CHECK(result.front().tray_id == 128);
+    CHECK_THROWS(preflight(bound, usages, snapshot, source, "P2S", "P2S", live));
+}
+
+TEST_CASE("HA manual external mapping resolves each selected roll independently of the EXT occupant", "[HaMaterialBinding][Regression]")
+{
+    const std::string roll_c = "33333333-3333-4333-8333-333333333333";
+    auto bound = bindings();
+    bound.push_back({roll_b, source, "duck-poop-demo"});
+    bound.push_back({roll_c, source, "duck-poop-demo"});
+    auto snapshot = binding_snapshot();
+    auto external = snapshot["spools"][0];
+    external["uuid"] = roll_b;
+    external["color"] = "#446688";
+    snapshot["spools"].push_back(external);
+    external["uuid"] = roll_c;
+    external["color"] = "#8899AA";
+    snapshot["spools"].push_back(external);
+    snapshot["slots"].push_back({{"id", "EXT"}, {"spool_uuid", roll_b}, {"revision", 7}});
+    auto live = live_slots();
+    live.push_back({"EXT", "255", "0", 255, true, "PLA", "446688FF"});
+    const std::vector<Usage> usages{{0, "PLA", 1000}, {1, "PLA", 2000}, {2, "PLA", 3000}};
+    const std::set<size_t> manual{1, 2};
+    CHECK_THROWS(preflight(bound, usages, snapshot, source, "P2S", "P2S", live, {}, manual));
+    snapshot["manual_external_mapping"] = true;
+    const auto result = preflight(bound, usages, snapshot, source, "P2S", "P2S", live, {}, manual);
+    REQUIRE(result.size() == 3);
+    CHECK(result[0].slot == "HT1");
+    CHECK_FALSE(result[0].manual_external);
+    CHECK(result[1].spool_uuid == roll_b);
+    CHECK(result[2].spool_uuid == roll_c);
+    CHECK(result[2].tray_id == result[1].tray_id);
+    CHECK(result[2].estimated_mg == 3000);
+    CHECK(result[2].revision == 7);
+    CHECK(result[2].color == "#8899AA");
+    CHECK(result[2].manual_external);
+    CHECK_THROWS(preflight(bound, usages, snapshot, source, "P2S", "P2S", live));
+    CHECK_THROWS(preflight(bound, usages, snapshot, source, "P2S", "P2S", live, {}, {0, 2}));
+    CHECK_THROWS(preflight(bound, usages, snapshot, source, "P2S", "P2S", live, {}, {2}));
+    snapshot["slots"][1]["spool_uuid"] = nullptr;
+    live.back().present = false;
+    live.back().material_type.clear();
+    const auto empty_ext = preflight(bound, usages, snapshot, source, "P2S", "P2S", live, {}, manual);
+    REQUIRE(empty_ext.size() == 3);
+    CHECK(empty_ext[1].tray_id == 255);
+    CHECK(empty_ext[2].tray_id == 255);
+    snapshot["spools"][2]["available_mg"] = 2999;
+    CHECK_THROWS(preflight(bound, usages, snapshot, source, "P2S", "P2S", live, {}, manual));
+}
+
 TEST_CASE("ASA plus physical rolls pass preflight with ASA slicing and ASA printer family", "[HaMaterialBinding]")
 {
     auto snapshot = binding_snapshot();

@@ -27,6 +27,7 @@
 #include <string>
 #include "libslic3r/Utils.hpp"
 #include <boost/log/trivial.hpp>
+#include <boost/nowide/fstream.hpp>
 #include <functional>
 #include <cstddef>
 #include <nlohmann/json.hpp>
@@ -36,6 +37,7 @@
 #include <memory>
 #include <exception>
 #include "libslic3r/Format/bbs_3mf.hpp"
+#include "libslic3r/GCode/GCodeProcessor.hpp"
 #include <algorithm>
 #include <regex>
 #include <tuple>
@@ -350,9 +352,22 @@ void PrintJob::process(Ctl &ctl)
     int result = -1;
     std::string http_body;
 
-    const auto mark_lifecycle_started = [this]() {
+    const auto mark_lifecycle_started = [this, &ctl]() {
         if (m_lifecycle_started)
             return;
+
+        if (m_external_filament_job) {
+            ctl.call_on_main_thread([this] {
+                auto *dev = wxGetApp().getDeviceManager();
+                if (!dev)
+                    return;
+                auto *machine = dev->get_selected_machine();
+                if (!machine || machine->get_dev_id() != m_dev_id)
+                    machine = connection_type == "lan" ? dev->get_local_machine(m_dev_id) : dev->get_my_machine(m_dev_id);
+                if (machine && !machine->is_in_printing())
+                    m_external_filament_job->previous_local_session = machine->print_session;
+            }).get();
+        }
 
         LifecycleEventContext start_ctx;
         start_ctx.name = m_project_name;
@@ -611,6 +626,36 @@ void PrintJob::process(Ctl &ctl)
         params.origin_model_id = "";
     }
 
+    if (params.task_ext_change_assist && !external_filaments.empty() && curr_plate_idx > 0) {
+        std::string gcode_path;
+        ctl.call_on_main_thread([this, curr_plate_idx, &gcode_path] {
+            if (auto *plate = m_plater->get_partplate_list().get_plate(curr_plate_idx - 1)) {
+                if (const auto *slice = plate->get_slice_result())
+                    gcode_path = slice->filename;
+            }
+        }).get();
+        if (!gcode_path.empty()) {
+            boost::nowide::ifstream gcode(gcode_path, std::ios::binary);
+            if (gcode) {
+                m_external_filament_job = std::make_shared<ExternalFilamentJob>();
+                m_external_filament_job->plan = ExternalFilamentPlan::read(gcode, std::move(external_filaments));
+                m_external_filament_job->project_name = params.project_name;
+                m_external_filament_job->preset_name = params.preset_name;
+                m_external_filament_job->previous_job_id = m_inventory_bambu_baseline.job_id;
+                m_external_filament_job->local_gcode_file = "Metadata/plate_" + std::to_string(curr_plate_idx) + ".gcode";
+                if (m_ha_ticket && !m_ha_ticket->manual_external.empty() && !m_inventory_job_id.empty()) {
+                    auto &load_check = m_external_filament_job->load_check.emplace();
+                    load_check.source = m_ha_ticket->source;
+                    load_check.job_uuid = m_inventory_job_id;
+                    for (const auto &row : m_ha_ticket->expected) {
+                        if (row.manual_external)
+                            load_check.manual_rolls.emplace(static_cast<int>(row.project_index), row.spool_uuid);
+                    }
+                }
+            }
+        }
+    }
+
     wxString error_text;
     std::string msg_text;
 
@@ -745,6 +790,9 @@ void PrintJob::process(Ctl &ctl)
             } catch(...) {
                 ;
             }
+
+            if (m_external_filament_job && !curr_job_id.empty() && curr_job_id != "0")
+                m_external_filament_job->job_id = curr_job_id;
 
             if (!m_inventory_job_id.empty() && !curr_job_id.empty()) {
                 if (m_ha_ticket)
@@ -1101,6 +1149,16 @@ void PrintJob::finalize(bool canceled, std::exception_ptr &eptr) {
         eptr = nullptr;
     } catch (...) {
         eptr = std::current_exception();
+    }
+
+    if (m_lifecycle_success && m_print_type == "from_normal") {
+        if (auto *dev = wxGetApp().getDeviceManager()) {
+            auto *machine = dev->get_selected_machine();
+            if (!machine || machine->get_dev_id() != m_dev_id)
+                machine = connection_type == "lan" ? dev->get_local_machine(m_dev_id) : dev->get_my_machine(m_dev_id);
+            if (machine)
+                machine->external_filament_job = std::move(m_external_filament_job);
+        }
     }
 
     if (m_ha_ticket && !m_inventory_job_id.empty()) {

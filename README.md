@@ -74,6 +74,50 @@ separate maintainers and release channels.
 
 ## Development progress and open tasks
 
+### OrcaSlicer 2.5.3 / Bambu Studio 2.9.2 sync
+
+- [x] Pin QuackSlicer 2.5.26, the four official OrcaSlicer 2.5.x stable
+  releases and Bambu Studio 2.9.1/2.9.2 with exact commits.
+- [x] Confirm that no open QuackSlicer pull request precedes the sync and audit
+  the 86 shared paths plus 17 predicted merge conflicts.
+- [x] Merge the complete official OrcaSlicer 2.5.3 tag while preserving Quack
+  branding, Home Assistant lifecycle/accounting and custom slicing behavior.
+- [x] Port only independently verified Bambu fixes that OrcaSlicer still lacks;
+  keep mixed-nozzle-diameter printing as a separately reviewed candidate.
+- [x] Remove the duplicate 3MF import checks that blocked the candidate build
+  while retaining the separate standard-3MF color and placement workflow.
+- [x] Restore the test boundary between Quack's Wave travel-speed regression
+  and Orca's lifted-nozzle travel regressions.
+- [x] Keep each valid HA roll mapped in the print dialog when another roll
+  is unmounted or unresolved. Support manual external changes with explicit
+  HA roll bindings and planned consumption per roll on confirmed completion.
+- [x] Start the selected printer's camera after print submission once its
+  Device status page and camera are ready, including on the first Device visit.
+- [x] Explain the P2S filament-wait code `07FF-C030` when the installed HMS
+  catalog has no entry. Show the reported layer when available for comparison
+  with the sliced filament sequence.
+- [ ] Validate the P2S load prompt with the device. Quack reads the sent G-code
+  for project filament numbers, names and colors, and lists the layer's planned
+  external filaments when the requested target is ambiguous. Removal stays a
+  separate firmware step. The hint is available in the sending Quack session.
+- [x] Verify P2S LAN telemetry for manual external changes. The device reports
+  a zero job ID, the print name and plate file, and layer/progress at the pause.
+  The reported progress matches the sent G-code's M73 markers at these changes.
+- [x] Validate a physical manual external print on the paired P2S with
+  Quack Materials 0.13.3. HA recorded the seven planned roll quantities.
+- [ ] Validate the Quack Materials Companion App notification and optional QR
+  or NFC verification during a real P2S external filament load. The scan does
+  not change slot assignments, stock, or the printer's resume flow.
+- [x] Build and verify the portable Windows x64 test package from PR #26.
+- [x] Run targeted regressions, complete native tests and a capped-parallel
+  Windows x64 candidate build.
+- [ ] Decide whether to backport the reviewed post-2.5.3 Orca `main` candidates,
+  preferably the platform guards and G-code correctness fixes in a separate PR,
+  or wait for the next official maintenance release.
+
+See the [pinned sync audit](docs/upstream/orca-2.5.3-bambu-2.9.2-sync.md) and
+[2.5.27 release notes](docs/releases/2.5.27.md).
+
 ### QuackSlicer 2.5.26
 
 - [x] User-confirm the Home Assistant flushing-volume fix in the local build.

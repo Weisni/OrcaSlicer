@@ -12,6 +12,25 @@ Quack's ordinary native connection.
 
 ## Install and configure
 
+### Quack Materials release integration
+
+For `quack_materials` installations, back up the active component, configuration
+and inventory database. Copy `demo/custom_components/quack_materials` into
+HA's `custom_components` directory, retaining the current `quack_materials:`
+settings and database name. Run the HA configuration check before restarting
+Core. Keep one inventory integration active. An installation configured under
+the legacy `quack_material_demo:` domain needs an explicit migration of the
+configuration key with the existing database before using the release component.
+The legacy `/api/quack_material_demo/materials` endpoint remains a supported alias.
+
+Version 0.13.3 advertises `manual_external_mapping` for paired printers with
+EXT enabled. Use the paired Slicer print dialog to send at least two selected
+HA rolls through Ext with Multi-color with external enabled. Confirmed finish
+books the reserved amounts per physical roll. Failed or interrupted external
+prints whose consumption cannot be determined require reconciliation.
+
+### Legacy demo and loopback setup
+
 1. Back up HA configuration and the existing inventory before upgrading. Copy
    `demo/custom_components/quack_material_demo` into HA's `custom_components`.
    Do not copy a development database, generated labels or another user's files.
@@ -56,6 +75,21 @@ Use [RECOVERY.md](demo/RECOVERY.md) to export and verify a complete ledger,
 profile and pending-request backup. Run its commands from this package folder,
 where `demo/` and `tools/` are siblings. Recovery data contains private business
 and material information and must stay outside source control.
+
+## Optional verification of manual EXT loads
+
+Set `filament_check_notify_service` under `quack_materials` to the Companion App
+notification service for the printer operator. For a uniquely identified P2S
+load, Quack sends the reserved roll identity to Home Assistant. The notification
+names the roll and opens an optional check for its NFC tag or QR identifier.
+The form also accepts a pasted QR link or roll UUID. A matching scan dismisses
+that push notification and leaves the check result visible in Home Assistant.
+The operator can continue directly on the printer. A check only compares roll
+identities and makes no changes to printer slots, stock or print controls.
+
+Administrators can call `quack_materials.test_filament_check` with `slot: A1`
+or another occupied slot to verify the phone and scan path without printing.
+The dummy uses a separate notification tag and expires after 15 minutes.
 
 ## Orders, costs and invoices
 

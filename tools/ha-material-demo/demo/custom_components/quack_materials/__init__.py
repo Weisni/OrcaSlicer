@@ -492,9 +492,11 @@ async def async_setup(hass, config):
     if manual_preheat_enabled:
         from homeassistant.components.frontend import add_extra_js_url
         add_extra_js_url(hass, '/quack-materials/manual_preheat.js?v=20261015.3')
+    from .filament_check import setup_filament_checks
+    optional_nfc_scan = await setup_filament_checks(hass, store, settings, allowed)
     if nfc_enabled:
         from .nfc_api import async_setup_nfc
-        await async_setup_nfc(hass, store)
+        await async_setup_nfc(hass, store, optional_nfc_scan=optional_nfc_scan)
     await publish()
     if status_entity:
         cancel_observer = async_track_state_change_event(hass, list(dict.fromkeys(entity for entity in (status_entity,name_entity,*telemetry_entities.values()) if entity)), observe)

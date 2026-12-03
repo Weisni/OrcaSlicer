@@ -20,6 +20,7 @@ function rollDisplayName(roll) {
   return roll?[roll.manufacturer,roll.material_type,rollProductName(roll)].map(s=>String(s||'').trim()).filter(Boolean).join(' '):'';
 }
 function materialProfileLabel(roll) { return roll.material_preset || `Standard ${roll.material_type} (bei Quack-Synchronisierung ausgewählt)`; }
+const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 function decodeSpool(value) {
   let text = String(value).trim();
   if (text.startsWith('quackslicer://spool/')) text = text.slice(20);
@@ -29,7 +30,7 @@ function decodeSpool(value) {
     text=url.searchParams.get('spool') || '';
   }
   else if (/^https?:\/\//.test(text)) text = new URL(text).searchParams.get('spool') || '';
-  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(text)) throw Error('Ungültige Rollen-UUID oder QR-Link');
+  if (!uuidPattern.test(text)) throw Error('Ungültige Rollen-UUID oder QR-Link');
   return text.toLowerCase();
 }
 function gramsToMg(value) {
@@ -59,13 +60,32 @@ var WORKSPACE_CSS=":host{display:block;color:var(--primary-text-color,#e6edf3);f
 class QuackInventoryCard extends HTMLElement {
   constructor() { super(); this.attachShadow({mode:'open'}); this.view='rolls'; this.query=''; this.message=''; }
 
-  set hass(value) { const changed=this._hass?.user?.id!==value?.user?.id; this._hass=value; if(changed)this.query=this.workspaceState().query; window.QuackNfc?.controller?.attach(this); if (!this.data && !this.loading) this.refresh(); }
+  set hass(value) {
+    const changed = this._hass?.user?.id !== value?.user?.id;
+    this._hass = value;
+    if (changed) {
+      this.query = this.workspaceState().query;
+      this.routeIntent?.();
+    }
+    window.QuackNfc?.controller?.attach(this);
+    if (!this.data && !this.loading) this.refresh();
+  }
   getCardSize() { return 10; }
   connectedCallback() {
+    this.routeIntent = () => { void this.processQrIntent(); };
+    window.addEventListener('location-changed', this.routeIntent);
+    window.addEventListener('popstate', this.routeIntent);
     if (this._hass || ['localhost','127.0.0.1'].includes(location.hostname)) this.refresh();
     this.timer=setInterval(()=>{if (!this.editing && !this.busy) this.refresh();},10000);
   }
-  disconnectedCallback() { this.colorPicker?.close(); clearInterval(this.timer); window.QuackNfc?.controller?.detach(this); }
+  disconnectedCallback() {
+    this.colorPicker?.close();
+    this.hideFilamentCheck();
+    clearInterval(this.timer);
+    window.removeEventListener('location-changed', this.routeIntent);
+    window.removeEventListener('popstate', this.routeIntent);
+    window.QuackNfc?.controller?.detach(this);
+  }
   async api(path, body) {
     if (this._hass) return this._hass.callApi(body ? 'POST' : 'GET', 'quack_materials/'+path, body);
     const r=await fetch('/api/quack_materials/'+path, body ? {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)} : {});
@@ -279,12 +299,179 @@ class QuackInventoryCard extends HTMLElement {
     const result=await window.QuackNfc.request('label_mark',{spool_uuid:id,kind,confirmed,source});
     this.labelStatus=result.labels;
   }
-  processQrIntent() {
-    if (!this.data||this.editing||this.busy||this.view!=='rolls'||window.QuackSlots?.isOpen?.()) return;
-    const url=new URL(location.href),value=url.searchParams.get('spool');
+  rememberedFilamentCheck(id) {
+    const user = this._hass?.user?.id;
+    if (!user) return null;
+    const key = 'quack-filament-check-' + user;
+    try {
+      if (id === null) sessionStorage.removeItem(key);
+      else if (id) sessionStorage.setItem(key, id);
+      return sessionStorage.getItem(key);
+    } catch (_) { return null; }
+  }
+  filamentCheckMissing(error) {
+    return [404, 410].includes(Number(error?.status ?? error?.status_code ?? error?.statusCode));
+  }
+  hideFilamentCheck() {
+    const check = this.filamentCheck;
+    if (!check) return;
+    clearInterval(check.timer);
+    this.filamentCheck = null;
+    this.editing = false;
+    check.box.remove();
+  }
+  async openFilamentCheck(id, result, scanned) {
+    const box = this.sheet('Filament prüfen', `
+      <p data-filament-test hidden>Testmeldung</p>
+      <p data-filament-target hidden></p>
+      <p data-filament-label hidden>Erwartete Rolle<br><b data-filament-expected></b></p>
+      <p data-filament-status role="status">Prüfung wird geladen …</p>
+      <p data-filament-scanned hidden></p>
+      <p data-filament-instructions hidden>NFC-Tag ans Handy halten oder den QR-Code mit der Handykamera scannen.</p>
+      <div data-filament-manual hidden>
+        <form><label>Rollen-UUID oder QR-Link<input name="spool" autocomplete="off" autocapitalize="off" spellcheck="false" required></label>
+        <button type="submit">Rolle prüfen</button></form>
+      </div>
+      <p data-filament-next hidden>Die Prüfung ist optional. Nach dem Einlegen direkt am Drucker fortsetzen.</p>`);
+    const check = {id, box, result, user: this._hass.user.id};
+    this.filamentCheck = check;
+    const input = box.querySelector('[name=spool]');
+    box.querySelector('form').onsubmit = async event => {
+      event.preventDefault();
+      try {
+        await this.updateFilamentCheck(check, {spool_uuid: decodeSpool(input.value)});
+      } catch (error) {
+        box.querySelector('.sheet-error').textContent = this.error(error);
+      }
+    };
+    box.querySelector('[data-close]').onclick = async () => {
+      const url = new URL(location.href);
+      if (url.searchParams.get('filament_check') === id) {
+        url.searchParams.delete('filament_check');
+        window.history.replaceState(window.history.state, '', url.pathname + url.search + url.hash);
+      }
+      if (this.rememberedFilamentCheck() === id) this.rememberedFilamentCheck(null);
+      this.qrIntent = null;
+      this.hideFilamentCheck();
+      if (this.isConnected) this.render();
+      try {
+        await check.request?.catch(() => {});
+        if (this._hass?.user?.id === check.user && this.filamentCheck?.id !== id) {
+          await this.api('filament_check/' + id, {close: true});
+        }
+      } catch (_) { /* The server also expires the check. */ }
+    };
+    check.timer = setInterval(() => this.updateFilamentCheck(check), 2500);
+    if (result) this.showFilamentCheck(check);
+    else await this.updateFilamentCheck(check, {arm: true});
+    if (scanned && this.filamentCheck === check && ['waiting', 'wrong'].includes(check.result?.status)) {
+      input.value = scanned;
+      await this.updateFilamentCheck(check, {spool_uuid: scanned});
+    }
+  }
+  showFilamentCheck(check) {
+    const {box, result} = check;
+    const status = result?.status;
+    const active = ['waiting', 'wrong'].includes(status);
+    const expected = box.querySelector('[data-filament-expected]');
+    expected.textContent = result?.expected || '';
+    box.querySelector('[data-filament-label]').hidden = !expected.textContent;
+    const target = box.querySelector('[data-filament-target]');
+    target.textContent = [result?.slot, result?.layer == null ? '' : 'Schicht ' + result.layer].filter(Boolean).join(' · ');
+    target.hidden = !target.textContent;
+    box.querySelector('[data-filament-test]').hidden = !result?.test;
+    box.querySelector('[data-filament-next]').hidden = !result || result.test;
+    box.querySelector('[data-filament-instructions]').hidden = !active;
+    box.querySelector('[data-filament-manual]').hidden = !active;
+    const scanned = box.querySelector('[data-filament-scanned]');
+    scanned.hidden = !result?.scanned;
+    scanned.textContent = result?.scanned ? 'Gescannt: ' + result.scanned : '';
+    box.querySelector('[data-filament-status]').textContent = ({
+      waiting: 'Bereit zum optionalen Scan.',
+      match: 'Die Rolle stimmt überein.',
+      wrong: 'Falsche Rolle gescannt. Bitte die erwartete Rolle prüfen.',
+      expired: 'Diese Filamentprüfung ist abgelaufen.',
+    })[status] || 'Filamentprüfung derzeit nicht erreichbar.';
+    if (active) this.rememberedFilamentCheck(check.id);
+    if (['match', 'expired'].includes(status)) {
+      clearInterval(check.timer);
+      if (this.rememberedFilamentCheck() === check.id) this.rememberedFilamentCheck(null);
+    }
+  }
+  async updateFilamentCheck(check, body) {
+    if (this.filamentCheck !== check || (check.request && !body)) return;
+    const button = check.box.querySelector('[type=submit]');
+    const feedback = check.box.querySelector('.sheet-error');
+    if (body) {
+      if (button.disabled) return;
+      button.disabled = true;
+      if (check.request) await check.request.catch(() => {});
+      if (this.filamentCheck !== check || ['match', 'expired'].includes(check.result?.status)) {
+        button.disabled = false;
+        return;
+      }
+    }
+    try {
+      check.request = this.api('filament_check/' + check.id, body);
+      check.result = await check.request;
+      if (this.filamentCheck !== check) return;
+      feedback.textContent = '';
+      this.showFilamentCheck(check);
+    } catch (error) {
+      if (this.filamentCheck !== check) return;
+      if (this.filamentCheckMissing(error) && !body?.spool_uuid) {
+        check.result = {...check.result, status: 'expired'};
+        this.showFilamentCheck(check);
+      } else {
+        feedback.textContent = body?.spool_uuid ? this.error(error) : 'Filamentprüfung derzeit nicht erreichbar.';
+      }
+    } finally {
+      check.request = null;
+      if (body) button.disabled = false;
+    }
+  }
+  async processQrIntent() {
+    const url = new URL(location.href);
+    const user = this._hass?.user?.id;
+    const checkRoute = user && ['prints', 'rolls'].includes(this.view)
+      && url.pathname === '/dashboard-filament/' + this.view;
+    const checkId = checkRoute && url.searchParams.get('filament_check');
+    if (this.filamentCheck && (this.filamentCheck.id !== checkId || this.filamentCheck.user !== this._hass?.user?.id)) {
+      this.hideFilamentCheck();
+    }
+    if (!this.isConnected || this.editing || this.busy || window.QuackSlots?.isOpen?.()) return;
+    if (uuidPattern.test(checkId) && this.shadowRoot.querySelector('article')) {
+      await this.openFilamentCheck(checkId);
+      return;
+    }
+    if (!this.data || this.view !== 'rolls') return;
+    const value = url.searchParams.get('spool');
     if(!value){this.qrIntent=null;return;}
     if(url.searchParams.has('nfc_request')||this.qrIntent===value)return;
     this.qrIntent=value;
+    const remembered = checkRoute && this.rememberedFilamentCheck();
+    if (uuidPattern.test(remembered)) {
+      let state;
+      try {
+        state = await this.api('filament_check/' + remembered);
+      } catch (error) {
+        if (this.filamentCheckMissing(error)) state = {status: 'expired'};
+      }
+      if (!this.isConnected || location.href !== url.href || this._hass?.user?.id !== user) {
+        this.qrIntent = null;
+        return;
+      }
+      if (!state || ['waiting', 'wrong'].includes(state.status)) {
+        url.searchParams.delete('spool');
+        url.searchParams.set('filament_check', remembered);
+        window.history.replaceState(window.history.state, '', url.pathname + url.search + url.hash);
+        let spool;
+        try { spool = decodeSpool(value); } catch (_) {}
+        await this.openFilamentCheck(remembered, state, spool);
+        return;
+      }
+      if (this.rememberedFilamentCheck() === remembered) this.rememberedFilamentCheck(null);
+    }
     if(window.history?.replaceState){url.searchParams.delete('spool');window.history.replaceState(window.history.state,'',url.pathname+url.search+url.hash);}
     try {this.assignRoll(decodeSpool(value));}catch(error){this.message=this.error(error);this.render();}
   }
@@ -525,7 +712,7 @@ class QuackInventoryCard extends HTMLElement {
       }else{
         content=`<p>Bestandsführung: Home Assistant · Revision ${e(d.revision)}</p><p>${d.spools?.length||0} Rollen · ${d.customers?.length||0} Kunden · ${d.orders?.length||0} Aufträge · ${d.jobs?.length||0} Drucke</p><p>Letzte Quack-Übertragung: ${e(d.last_quack_sync||'Noch keine Verbindung')}</p><p>Rollen mit Standardauswahl: ${(d.spools||[]).filter(r=>!r.material_preset).length}</p><p>Bestandsbeobachter: ${e(d.observer_status||'Nicht konfiguriert')}</p><p>Import: ${e(d.import_source?.imported_at||'Keiner')}</p><p class="note">Materialprofile werden nur bei ausdrücklicher Synchronisierung übertragen. Bei unterbrochener Verbindung sind Änderungen gesperrt.</p>${this.button('Wiederherstellungsdaten exportieren','export-recovery','',locked)}<p class="note">Enthält Bestand, Materialprofile und bestätigte Vorgänge ohne Zugangsdaten. Export privat aufbewahren.</p>`;
       }
-      const linked=new URL(location.href).searchParams.get('spool');if(linked&&this.view==='rolls'){let r;try{r=this.roll(decodeSpool(linked));}catch(_){}content=`<div class="notice">${r?e(rollDisplayName(r))+' · '+e(this.label(r.status)):'Unbekannte Rollen-UUID'} ${r?this.button('Slot auswählen','select-slot',r.uuid,locked||r.status==='archived'||r.remaining_mg===0):''}</div>`+content;}
+      const linked=new URL(location.href).searchParams.get('spool');if(linked&&this.view==='rolls'&&!this.rememberedFilamentCheck()){let r;try{r=this.roll(decodeSpool(linked));}catch(_){}content=`<div class="notice">${r?e(rollDisplayName(r))+' · '+e(this.label(r.status)):'Unbekannte Rollen-UUID'} ${r?this.button('Slot auswählen','select-slot',r.uuid,locked||r.status==='archived'||r.remaining_mg===0):''}</div>`+content;}
     }
     if(d?.restart_reviews?.length)content=`<section class="notice" role="status"><b>Druckprüfung nach HA-Neustart</b><p>Zuordnung oder Verbrauch ist noch offen.</p>${d.restart_reviews.map(review=>`<div>${e(review.name)} ${this.button('Druck nach HA-Neustart prüfen','restart-review',review.job_uuid,locked)}</div>`).join('')}</section>`+content;
     this.shadowRoot.innerHTML=`<style>${WORKSPACE_CSS}.slot-card{min-width:0}.slot-card h3{margin:0 0 14px}.slot-roll-summary{display:grid;grid-template-columns:56px minmax(0,1fr);gap:12px;margin-bottom:14px;align-items:center}.slot-roll-summary .roll-product{white-space:normal;overflow-wrap:anywhere}.slot-color{font-size:11px;color:var(--secondary-text-color,#b0bbc6);overflow-wrap:anywhere}.slot-empty{min-height:102px}.slot-card>small{display:block;overflow-wrap:anywhere;margin-bottom:6px}.slot-card>button{margin-top:8px}</style><article><header class="workspace-header"><div><small>Material & Aufträge</small><h1>${e(titles)}</h1></div><div class="header-actions">${top}${this.button('Aktualisieren','refresh')}<details class="tools"><summary title="Werkzeuge" aria-label="Werkzeuge"><ha-icon icon="mdi:dots-vertical" aria-hidden="true"></ha-icon></summary><div>${this.viewLink('history','Bestandsverlauf','history')}${this.viewLink('sync','Synchronisierung','sync')}${this.view!=='rolls'?this.viewLink('rolls','Rollen','package-variant'):''}</div></details></div></header><div class="status" role="status">${e(this.message)}</div>${!['slots','sync','costs'].includes(this.view)?this.toolbar():''}${content}${paging}</article>`;
