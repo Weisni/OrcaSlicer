@@ -37,6 +37,7 @@
 #include <memory>
 #include <exception>
 #include "libslic3r/Format/bbs_3mf.hpp"
+#include "libslic3r/GCode/GCodeProcessor.hpp"
 #include <algorithm>
 #include <regex>
 #include <tuple>
@@ -615,8 +616,10 @@ void PrintJob::process(Ctl &ctl)
     if (params.task_ext_change_assist && !external_filaments.empty() && curr_plate_idx > 0) {
         std::string gcode_path;
         ctl.call_on_main_thread([this, curr_plate_idx, &gcode_path] {
-            if (auto *plate = m_plater->get_partplate_list().get_plate(curr_plate_idx - 1))
-                gcode_path = plate->get_tmp_gcode_path();
+            if (auto *plate = m_plater->get_partplate_list().get_plate(curr_plate_idx - 1)) {
+                if (const auto *slice = plate->get_slice_result())
+                    gcode_path = slice->filename;
+            }
         }).get();
         if (!gcode_path.empty()) {
             boost::nowide::ifstream gcode(gcode_path, std::ios::binary);
