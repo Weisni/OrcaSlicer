@@ -8,12 +8,16 @@ from pathlib import Path
 
 from custom_components.quack_material_demo.native_bridge import TABLES
 from custom_components.quack_material_demo.store import Store, Conflict
+from custom_components.quack_materials.read_api import materials, sync
+from custom_components.quack_materials.store import Store as LiveStore, Conflict as LiveConflict
 
 
-class ProviderTests(unittest.TestCase):
+class ProviderFixture(unittest.TestCase):
+    store_class = Store
+
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
-        self.store = Store(Path(self.temp.name)/'provider.sqlite3', seed_demo=False,
+        self.store = self.store_class(Path(self.temp.name)/'provider.sqlite3', seed_demo=False,
             settings={'mode':'pilot', 'provider_printer_id':'P2S-test'})
         self.roll = str(uuid.uuid4())
         tables = {t:[] for t in TABLES}
@@ -53,6 +57,8 @@ class ProviderTests(unittest.TestCase):
         return self.store.dispatch('provider_job',self.job_request('prepare_print',dict(printer_id='P2S-test',
             allocations=[dict(filament_index=0,spool_uuid=self.roll,slot='A1',revision=slot['revision'])])))
 
+
+class ProviderTests(ProviderFixture):
     def test_mutation_is_atomic_and_replay_returns_current_authority(self):
         request=self.request();request['bundle']['tables']['spools'][0]['name']='Renamed'
         result=self.store.dispatch('provider_apply',request)
@@ -525,3 +531,143 @@ class ProviderTests(unittest.TestCase):
             order=dict(id=str(uuid.uuid4()),customer_id=customer,title='Order',currency='EUR',status='active')
             del order[field];request['bundle']['tables']['customer_orders'].append(order)
             with self.assertRaises(ValueError):self.store.dispatch('provider_apply',request)
+
+
+class ManualExternalProviderTests(ProviderFixture):
+    store_class = LiveStore
+
+    def reserve_manual_external(self, *, extra_index=False, ams_index=False, amount=15000):
+        self.store.assign('A1', None, 1)
+        external = self.store.assign('EXT', self.roll, 0)
+        other = self.store.dispatch('create', dict(product='Red PLA', manufacturer='Maker',
+            material_type='PLA', material_preset='PLA exact', color='#AA0000', remaining_mg=400000))['uuid']
+        if ams_index:
+            ams_roll = self.store.dispatch('create', dict(product='Blue PLA', manufacturer='Maker',
+                material_type='PLA', material_preset='PLA exact', color='#0000AA', remaining_mg=300000))['uuid']
+            ams = self.store.assign('A2', ams_roll, 0)
+        self.reserve()
+        request = self.request('reserve-external')
+        request['bundle']['tables']['allocations'].append(dict(id=str(uuid.uuid4()), job_id=self.job,
+            spool_id=other, filament_index=1, estimated_weight_mg=amount,
+            filament_preset_id='PLA exact', color_hex='#AA0000'))
+        if extra_index:
+            request['bundle']['tables']['allocations'].append(dict(id=str(uuid.uuid4()), job_id=self.job,
+                spool_id=other, filament_index=2, estimated_weight_mg=20000,
+                filament_preset_id='PLA exact', color_hex='#AA0000'))
+        if ams_index:
+            request['bundle']['tables']['allocations'].append(dict(id=str(uuid.uuid4()), job_id=self.job,
+                spool_id=ams_roll, filament_index=3, estimated_weight_mg=5000,
+                filament_preset_id='PLA exact', color_hex='#0000AA'))
+        self.store.provider_apply(request)
+        bindings = [dict(filament_index=index, spool_uuid=roll, slot='EXT',
+                         revision=external['revision'], manual_external=True)
+                    for index, roll in enumerate([self.roll, other, other] if extra_index else [self.roll, other])]
+        if ams_index:
+            bindings.append(dict(filament_index=3, spool_uuid=ams_roll, slot='A2', revision=ams['revision']))
+        request = self.job_request('prepare_print', dict(printer_id='P2S-test', allocations=bindings))
+        request['response'] = 'provider'
+        return request, other
+
+    def test_manual_external_mapping_capability_in_full_bounded_and_startup_snapshots(self):
+        self.assertIs(materials(self.store, {})['manual_external_mapping'], True)
+        fresh = materials(self.store, {'view': 'provider'})
+        self.assertIs(fresh['manual_external_mapping'], True)
+        self.assertNotIn('native_bundle', fresh)
+        self.assertIs(sync(self.store, {})['snapshot']['manual_external_mapping'], True)
+        no_external = LiveStore(Path(self.temp.name) / 'ams-only.db', seed_demo=False,
+            settings={**self.store.settings, 'enabled_slots': ['A1']})
+        self.assertIs(materials(no_external, {'view': 'provider'}).get('manual_external_mapping', False), False)
+
+    def test_manual_external_print_books_each_physical_roll_once_on_observed_finish(self):
+        request, other = self.reserve_manual_external(extra_index=True)
+        accepted = self.store.provider_job(request)
+        self.assertEqual(accepted['provider_job']['status'], 'prepared')
+        self.assertIs(accepted['manual_external_mapping'], True)
+        spools = {row['uuid']: row for row in accepted['spools']}
+        self.assertEqual((spools[self.roll]['reserved_mg'], spools[other]['reserved_mg']), (10000, 35000))
+        self.store.provider_job(self.job_request('dispatch_result', {'outcome': 'accepted'}))
+        self.store.observe_printer('running', 'Test plate')
+        self.store.observe_printer('finish', 'Test plate')
+        self.store.observe_printer('finish', 'Test plate')
+        self.assertEqual(self.store.provider_job(request)['provider_job']['status'], 'terminal')
+        final = self.store.snapshot()
+        spools = {row['uuid']: row for row in final['spools']}
+        self.assertEqual((spools[self.roll]['remaining_mg'], spools[other]['remaining_mg']), (490000, 365000))
+        self.assertEqual((spools[self.roll]['reserved_mg'], spools[other]['reserved_mg']), (0, 0))
+        self.assertEqual(final['jobs'][0]['settlement'], dict(outcome='completed', quality='estimated',
+            consumption={self.roll: 10000, other: 35000}))
+        tables = final['native_bundle']['tables']
+        bookings = [event for event in tables['stock_events'] if event['job_id'] == self.job]
+        self.assertCountEqual([(event['spool_id'], event['delta_mg']) for event in bookings],
+            [(self.roll, -10000), (other, -35000)])
+        self.assertEqual({row['filament_index']: row['actual_weight_mg'] for row in tables['allocations']},
+            {0: 10000, 1: 15000, 2: 20000})
+
+    def test_manual_external_failed_print_keeps_consumption_unknown_with_progress(self):
+        request, other = self.reserve_manual_external()
+        self.store.provider_job(request)
+        self.store.provider_job(self.job_request('dispatch_result', {'outcome': 'accepted'}))
+        self.store.observe_printer('running', 'Test plate', telemetry={'progress_percent': 60})
+        self.store.observe_printer('failed', 'Test plate', telemetry={'progress_percent': 60})
+        snapshot = self.store.snapshot()
+        self.assertEqual(snapshot['jobs'][0]['state'], 'needs_review')
+        self.assertIsNone(snapshot['jobs'][0]['settlement'])
+        spools = {row['uuid']: row for row in snapshot['spools']}
+        self.assertEqual((spools[self.roll]['remaining_mg'], spools[other]['remaining_mg']), (500000, 400000))
+        self.assertEqual((spools[self.roll]['reserved_mg'], spools[other]['reserved_mg']), (10000, 15000))
+        reconciliation = dict(request_key='review', revision=snapshot['revision'], confirmed=True,
+            job_uuid=self.job, outcome='failed', quality='measured', consumption={self.roll: 2500, other: 0})
+        self.assertEqual(self.store.reconcile_provider(reconciliation)['state'], 'failed')
+
+    def test_manual_external_prepare_rejects_stale_revision_and_wrong_roll(self):
+        request, other = self.reserve_manual_external()
+        stale = copy.deepcopy(request)
+        stale['data']['allocations'][1]['revision'] -= 1
+        wrong_roll = copy.deepcopy(request)
+        wrong_roll['data']['allocations'][0]['spool_uuid'] = other
+        before = self.dump()
+        for invalid in (stale, wrong_roll):
+            with self.assertRaises(LiveConflict):
+                self.store.provider_job(invalid)
+            self.assertEqual(self.dump(), before)
+
+    def test_manual_external_prepare_rejects_roll_mounted_in_ams_after_reservation(self):
+        request, other = self.reserve_manual_external()
+        self.store.assign('A2', other, 0)
+        before = self.dump()
+        with self.assertRaises(LiveConflict):
+            self.store.provider_job(request)
+        self.assertEqual(self.dump(), before)
+
+    def test_manual_external_prepare_rejects_one_marked_binding_and_mixed_ext_markers(self):
+        request, _ = self.reserve_manual_external(extra_index=True)
+        before = self.dump()
+        for native_indices in ((0,), (0, 1)):
+            with self.subTest(native_indices=native_indices):
+                invalid = copy.deepcopy(request)
+                for index in native_indices:
+                    del invalid['data']['allocations'][index]['manual_external']
+                with self.assertRaises(LiveConflict):
+                    self.store.provider_job(invalid)
+                self.assertEqual(self.dump(), before)
+
+    def test_manual_external_reservation_rejects_insufficient_roll_stock(self):
+        with self.assertRaises(LiveConflict):
+            self.reserve_manual_external(amount=400001)
+        self.assertEqual(len(self.store.snapshot()['jobs'][0]['allocations']), 1)
+
+    def test_manual_external_prepare_preserves_native_ams_validation(self):
+        request, _ = self.reserve_manual_external(ams_index=True)
+        before = self.dump()
+        stale = copy.deepcopy(request)
+        stale['data']['allocations'][-1]['revision'] -= 1
+        with self.assertRaises(LiveConflict):
+            self.store.provider_job(stale)
+        self.assertEqual(self.dump(), before)
+        marked_ams = copy.deepcopy(request)
+        marked_ams['data']['allocations'][0].pop('manual_external')
+        marked_ams['data']['allocations'][-1]['manual_external'] = True
+        with self.assertRaises(LiveConflict):
+            self.store.provider_job(marked_ams)
+        self.assertEqual(self.dump(), before)
+        self.assertEqual(self.store.provider_job(request)['provider_job']['status'], 'prepared')

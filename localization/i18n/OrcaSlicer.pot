@@ -32485,3 +32485,18 @@ msgstr ""
 #: resources/data/hints.ini: [hint:Avoid warping]
 msgid "Avoid warping\nDid you know that when printing materials that are prone to warping such as ABS, appropriately increasing the heatbed temperature can reduce the probability of warping?"
 msgstr ""
+
+msgid "Assign at least two filaments to the external spool for manual changes."
+msgstr ""
+
+msgid "Update the Quack Materials integration in Home Assistant to use Multi-color with external."
+msgstr ""
+
+msgid "An HA roll assigned to an AMS slot must use that slot."
+msgstr ""
+
+msgid "The external spool mapping includes a filament unused by this plate."
+msgstr ""
+
+msgid "Select a current Bambu network plug-in to use Multi-color with external."
+msgstr ""

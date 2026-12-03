@@ -10,6 +10,8 @@
 #include "PrintConfig.hpp"
 #include <cstdint>
 #include <cctype>
+#include <set>
+#include <stdexcept>
 
 namespace Slic3r::HaMaterialBinding {
 
@@ -92,6 +94,12 @@ struct Resolved {
     int64_t estimated_mg;
     int revision;
     std::string color;
+    bool manual_external = false;
+};
+struct ExternalMappingError : std::runtime_error {
+    enum Reason { requires_multiple, unsupported, mounted_in_ams, unused_filament };
+    explicit ExternalMappingError(Reason reason) : std::runtime_error("Invalid HA manual external mapping"), reason(reason) {}
+    Reason reason;
 };
 
 inline void validate(const Binding &binding)
@@ -213,49 +221,69 @@ inline std::map<std::string, int64_t> reserved_stock(const nlohmann::json &snaps
 inline std::vector<Resolved> preflight(const std::vector<Binding> &bindings, const std::vector<Usage> &usages,
     const nlohmann::json &snapshot, const std::string &source, const std::string &paired_device,
     const std::string &target_device, const std::vector<LiveSlot> &live,
-    const std::string &reserved_job_uuid = {})
+    const std::string &reserved_job_uuid = {}, const std::set<size_t> &manual_external = {},
+    bool allow_unmapped = false)
 {
     if (paired_device.empty() || paired_device != target_device)
         throw std::runtime_error("Select the physical printer paired with this HA material source");
     const auto printer = snapshot.at("printer_id").get<std::string>();
     const auto slots = HaMaterialSource::parse_snapshot(snapshot, printer);
     const auto reserved = reserved_stock(snapshot, reserved_job_uuid, target_device);
+    if (!manual_external.empty()) {
+        if (manual_external.size() < 2)
+            throw ExternalMappingError(ExternalMappingError::requires_multiple);
+        if (!snapshot.value("manual_external_mapping", false))
+            throw ExternalMappingError(ExternalMappingError::unsupported);
+    }
     if (usages.empty()) throw std::runtime_error("No sliced material usage is available for HA preflight");
     std::set<size_t> seen;
     std::map<std::string, int64_t> totals;
     std::vector<Resolved> resolved;
-    for (const auto &usage : usages) {
-        if (usage.project_index >= bindings.size() || !seen.insert(usage.project_index).second ||
-            usage.estimated_mg < 0 || usage.estimated_mg > 10000000000LL)
-            throw std::runtime_error("Invalid sliced material usage");
+    const auto resolve = [&](const Usage &usage) -> Resolved {
         const auto &binding = bindings[usage.project_index];
         validate(binding);
         if (binding.spool_uuid.empty() || binding.source != source || binding.printer_id != printer)
             throw std::runtime_error("Select an HA roll for every material used by this plate");
-        const auto slot = std::find_if(slots.begin(), slots.end(), [&](const auto &item) { return item.spool_uuid == binding.spool_uuid; });
+        const auto mounted = std::find_if(slots.begin(), slots.end(), [&](const auto &item) { return item.spool_uuid == binding.spool_uuid; });
+        const bool manual = manual_external.count(usage.project_index) != 0;
+        if (manual && mounted != slots.end() && mounted->slot != "EXT")
+            throw ExternalMappingError(ExternalMappingError::mounted_in_ams);
+        const auto slot = manual ? std::find_if(slots.begin(), slots.end(), [](const auto &item) { return item.slot == "EXT"; }) : mounted;
         if (slot == slots.end()) throw std::runtime_error("A selected HA roll is not assigned to a printer slot");
         const auto &spools = snapshot.at("spools");
         const auto spool = std::find_if(spools.begin(), spools.end(), [&](const auto &item) { return item.at("uuid") == binding.spool_uuid; });
         if (spool == spools.end() || spool->value("status", "active") != "active" || spool->at("remaining_mg").template get<int64_t>() <= 0)
             throw std::runtime_error("A selected HA roll is archived or empty");
         const auto device = std::find_if(live.begin(), live.end(), [&](const auto &item) { return item.slot == slot->slot; });
-        if (device == live.end() || !device->present || device->tray_id < 0 || device->ams_id.empty() || device->slot_id.empty())
+        if (device == live.end() || (!manual && !device->present) || device->tray_id < 0 || device->ams_id.empty() || device->slot_id.empty())
             throw std::runtime_error("The assigned HA slot is not available on the selected printer");
-        if (!HaMaterialSource::same_material_family(usage.material_type, slot->material_type) ||
-            !HaMaterialSource::same_material_family(device->material_type, slot->material_type))
+        const auto assignment = manual ? HaMaterialSource::assignment_from_spool(*spool, slot->slot, slot->revision) : *slot;
+        if (!HaMaterialSource::same_material_family(usage.material_type, assignment.material_type) ||
+            ((!manual || mounted == slot) && device->present &&
+             !HaMaterialSource::same_material_family(device->material_type, assignment.material_type)))
             throw std::runtime_error("Sliced material, physical slot and HA roll types do not match");
-        // The printer may report an approximation of the real color. Identity
-        // comes from the fresh HA UUID-to-slot assignment, not that RGB value.
-        // Keep the authoritative HA color for display without changing telemetry.
-        totals[binding.spool_uuid] += usage.estimated_mg;
+        auto &total = totals[binding.spool_uuid];
         int64_t available = spool->value("available_mg", spool->at("remaining_mg").template get<int64_t>());
         const auto credit = reserved.find(binding.spool_uuid);
         if (credit != reserved.end()) available += credit->second;
-        if (totals[binding.spool_uuid] > available)
+        if (total + usage.estimated_mg > available)
             throw std::runtime_error("The HA roll has insufficient available stock for this plate");
-        resolved.push_back({usage.project_index,binding.spool_uuid,slot->slot,device->ams_id,device->slot_id,
-            device->tray_id,usage.estimated_mg,slot->revision,slot->color});
+        total += usage.estimated_mg;
+        return {usage.project_index, binding.spool_uuid, slot->slot, device->ams_id, device->slot_id,
+            device->tray_id, usage.estimated_mg, slot->revision, assignment.color, manual};
+    };
+    for (const auto &usage : usages) {
+        if (usage.project_index >= bindings.size() || !seen.insert(usage.project_index).second ||
+            usage.estimated_mg < 0 || usage.estimated_mg > 10000000000LL)
+            throw std::runtime_error("Invalid sliced material usage");
+        try {
+            resolved.push_back(resolve(usage));
+        } catch (const std::runtime_error &) {
+            if (!allow_unmapped) throw;
+        }
     }
+    if (!std::includes(seen.begin(), seen.end(), manual_external.begin(), manual_external.end()))
+        throw ExternalMappingError(ExternalMappingError::unused_filament);
     return resolved;
 }
 

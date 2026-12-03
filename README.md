@@ -88,6 +88,11 @@ separate maintainers and release channels.
   while retaining the separate standard-3MF color and placement workflow.
 - [x] Restore the test boundary between Quack's Wave travel-speed regression
   and Orca's lifted-nozzle travel regressions.
+- [x] Keep each valid HA roll mapped in the print dialog when another roll
+  is unmounted or unresolved. Support manual external changes with explicit
+  HA roll bindings and planned consumption per roll on confirmed completion.
+- [ ] Validate an end-to-end manual external print on the paired P2S with
+  Quack Materials 0.13.3 and check the resulting stock movements in HA.
 - [ ] Build and verify the portable Windows x64 test package from PR #26.
 - [ ] Run targeted regressions, complete native tests and a capped-parallel
   Windows x64 build before release qualification.

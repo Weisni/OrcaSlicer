@@ -12,6 +12,25 @@ Quack's ordinary native connection.
 
 ## Install and configure
 
+### Quack Materials release integration
+
+For `quack_materials` installations, back up the active component, configuration
+and inventory database. Copy `demo/custom_components/quack_materials` into
+HA's `custom_components` directory, retaining the current `quack_materials:`
+settings and database name. Run the HA configuration check before restarting
+Core. Keep one inventory integration active. An installation configured under
+the legacy `quack_material_demo:` domain needs an explicit migration of the
+configuration key with the existing database before using the release component.
+The legacy `/api/quack_material_demo/materials` endpoint remains a supported alias.
+
+Version 0.13.3 advertises `manual_external_mapping` for paired printers with
+EXT enabled. Use the paired Slicer print dialog to send at least two selected
+HA rolls through Ext with Multi-color with external enabled. Confirmed finish
+books the reserved amounts per physical roll. Failed or interrupted external
+prints whose consumption cannot be determined require reconciliation.
+
+### Legacy demo and loopback setup
+
 1. Back up HA configuration and the existing inventory before upgrading. Copy
    `demo/custom_components/quack_material_demo` into HA's `custom_components`.
    Do not copy a development database, generated labels or another user's files.

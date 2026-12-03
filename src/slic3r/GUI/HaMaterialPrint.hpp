@@ -2,10 +2,13 @@
 
 #include "HaMaterialProvider.hpp"
 #include "DeviceManager.hpp"
+#include "I18N.hpp"
 #include "DeviceCore/DevManager.h"
 #include "DeviceCore/DevFilaSystem.h"
 #include "libslic3r/ProjectTask.hpp"
+#include "slic3r/Utils/BBLNetworkPlugin.hpp"
 #include <memory>
+#include <set>
 
 namespace Slic3r::GUI::HaMaterialPrint {
 struct Ticket {
@@ -13,7 +16,7 @@ struct Ticket {
     std::vector<HaMaterialBinding::Binding> bindings;
     std::vector<HaMaterialBinding::Usage> usages;
     std::vector<HaMaterialBinding::Resolved> expected;
-    std::map<size_t,std::string> target_colors;
+    std::set<size_t> manual_external;
 };
 
 // This adapter deliberately describes the paired P2S topology, using the native
@@ -42,6 +45,17 @@ inline std::vector<HaMaterialBinding::LiveSlot> live_slots(MachineObject *machin
     }
     return slots;
 }
+inline std::string live_mapping_signature(MachineObject *machine)
+{
+    try {
+        auto signature = nlohmann::json::array();
+        for (const auto &slot : live_slots(machine))
+            signature.push_back({slot.slot, slot.tray_id, slot.present, slot.material_type});
+        return signature.dump();
+    } catch (const std::runtime_error &) {
+        return {};
+    }
+}
 inline MachineObject *paired_machine(const std::string &id)
 {
     auto *manager = wxGetApp().getDeviceManager();
@@ -51,45 +65,61 @@ inline MachineObject *paired_machine(const std::string &id)
     return machine;
 }
 inline std::vector<HaMaterialBinding::Resolved> check(const Ticket &ticket, MachineObject *machine,
-    const std::string &job_uuid = {}, bool refresh = true)
+    const std::string &job_uuid = {}, bool allow_unmapped = false)
 {
     if (!HaMaterialProvider::enabled() || ticket.source != HaMaterialProvider::endpoint() ||
         !machine || ticket.printer_id != machine->get_dev_id())
         throw std::runtime_error("The HA material source or selected printer changed; reopen the print dialog");
-    const auto &bundle = *wxGetApp().preset_bundle;
-    const auto active_context = HaMaterialProvider::profile_context(bundle);
-    for (const auto &usage : ticket.usages) {
-        if (usage.project_index >= bundle.filament_presets.size())
-            throw std::runtime_error("The project filament list changed; slice again and reopen the print dialog");
-        const auto &name = bundle.filament_presets[usage.project_index];
-        const auto &edited = bundle.filaments.get_edited_preset();
-        const auto *effective = edited.name == name ? &edited : bundle.filaments.find_preset(name);
-        if (!effective) throw std::runtime_error("A selected filament profile is missing; select a compatible profile and slice again");
-        HaMaterialSource::validate_print_profile(bundle.filaments.get_preset_with_vendor_profile(*effective),
-            bundle.printers.get_edited_preset_with_vendor_profile(), usage.material_type, ticket.profile_context, active_context);
+    if (!ticket.manual_external.empty() && BBLNetworkPlugin::instance().use_legacy_network())
+        throw std::runtime_error(_u8L("Select a current Bambu network plug-in to use Multi-color with external."));
+    if (!allow_unmapped) {
+        const auto &bundle = *wxGetApp().preset_bundle;
+        const auto active_context = HaMaterialProvider::profile_context(bundle);
+        for (const auto &usage : ticket.usages) {
+            if (usage.project_index >= bundle.filament_presets.size())
+                throw std::runtime_error("The project filament list changed; slice again and reopen the print dialog");
+            const auto &name = bundle.filament_presets[usage.project_index];
+            const auto &edited = bundle.filaments.get_edited_preset();
+            const auto *effective = edited.name == name ? &edited : bundle.filaments.find_preset(name);
+            if (!effective) throw std::runtime_error("A selected filament profile is missing; select a compatible profile and slice again");
+            HaMaterialSource::validate_print_profile(bundle.filaments.get_preset_with_vendor_profile(*effective),
+                bundle.printers.get_edited_preset_with_vendor_profile(), usage.material_type, ticket.profile_context, active_context);
+        }
     }
-    const auto snapshot = refresh ? HaMaterialProvider::fresh_snapshot() : HaMaterialProvider::snapshot();
-    return HaMaterialBinding::preflight(ticket.bindings,ticket.usages,snapshot,
-        ticket.source,HaMaterialProvider::physical_device_id(),machine->get_dev_id(),live_slots(machine),job_uuid);
+    const auto snapshot = allow_unmapped ? HaMaterialProvider::snapshot() : HaMaterialProvider::fresh_snapshot();
+    try {
+        return HaMaterialBinding::preflight(ticket.bindings,ticket.usages,snapshot,
+            ticket.source,HaMaterialProvider::physical_device_id(),machine->get_dev_id(),live_slots(machine),job_uuid,
+            ticket.manual_external,allow_unmapped);
+    } catch (const HaMaterialBinding::ExternalMappingError &error) {
+        switch (error.reason) {
+        case HaMaterialBinding::ExternalMappingError::requires_multiple:
+            throw std::runtime_error(_u8L("Assign at least two filaments to the external spool for manual changes."));
+        case HaMaterialBinding::ExternalMappingError::unsupported:
+            throw std::runtime_error(_u8L("Update the Quack Materials integration in Home Assistant to use Multi-color with external."));
+        case HaMaterialBinding::ExternalMappingError::mounted_in_ams:
+            throw std::runtime_error(_u8L("An HA roll assigned to an AMS slot must use that slot."));
+        case HaMaterialBinding::ExternalMappingError::unused_filament:
+            throw std::runtime_error(_u8L("The external spool mapping includes a filament unused by this plate."));
+        }
+        throw;
+    }
 }
 inline std::shared_ptr<Ticket> prepare(const DynamicPrintConfig &config, size_t count,
-    const std::vector<HaMaterialBinding::Usage> &usages, MachineObject *machine, bool refresh = true)
+    const std::vector<HaMaterialBinding::Usage> &usages, MachineObject *machine,
+    const std::set<size_t> &manual_external = {}, bool allow_unmapped = false)
 {
     auto ticket = std::make_shared<Ticket>();
     ticket->source = HaMaterialProvider::endpoint(); ticket->printer_id = machine->get_dev_id();
     ticket->profile_context = HaMaterialContext::key(HaMaterialSource::profile_context(config, config));
     ticket->bindings = HaMaterialBinding::read(config,count); ticket->usages = usages;
-    ticket->expected = check(*ticket,machine,{},refresh);
-    const auto devices = live_slots(machine);
-    for (const auto &target : ticket->expected) {
-        const auto device = std::find_if(devices.begin(),devices.end(),[&](const auto &slot) { return slot.slot == target.slot; });
-        if (device == devices.end()) throw std::runtime_error("A printer slot changed during mapping");
-        ticket->target_colors.emplace(target.project_index,HaMaterialBinding::rgb(target.color) + "FF");
-    }
+    ticket->manual_external = manual_external;
+    ticket->expected = check(*ticket,machine,{},allow_unmapped);
     return ticket;
 }
 inline std::shared_ptr<Ticket> preview(const DynamicPrintConfig &config,
-    const std::vector<FilamentInfo> &filaments, MachineObject *machine, bool refresh)
+    const std::vector<FilamentInfo> &filaments, MachineObject *machine, bool validate_all,
+    const std::set<size_t> &manual_external = {})
 {
     size_t count = 0;
     std::vector<HaMaterialBinding::Usage> usages;
@@ -98,7 +128,17 @@ inline std::shared_ptr<Ticket> preview(const DynamicPrintConfig &config,
         count = std::max(count,size_t(filament.id)+1);
         usages.push_back({size_t(filament.id),filament.type,0});
     }
-    return prepare(config,count,usages,machine,refresh);
+    return prepare(config,count,usages,machine,manual_external,!validate_all);
+}
+inline std::set<size_t> external_indices(const std::vector<FilamentInfo> &mapping, bool enabled)
+{
+    std::set<size_t> indices;
+    if (enabled) {
+        for (const auto &row : mapping)
+            if (row.id >= 0 && row.tray_id == VIRTUAL_TRAY_MAIN_ID && row.ams_id == VIRTUAL_AMS_MAIN_ID_STR)
+                indices.insert(size_t(row.id));
+    }
+    return indices;
 }
 inline void apply_mapping(const Ticket &ticket, const std::vector<FilamentInfo> &filaments,
     std::vector<FilamentInfo> &mapping)
@@ -106,9 +146,14 @@ inline void apply_mapping(const Ticket &ticket, const std::vector<FilamentInfo> 
     mapping = filaments;
     for (auto &item : mapping) {
         const auto target = std::find_if(ticket.expected.begin(),ticket.expected.end(),[&](const auto &row) { return row.project_index == size_t(item.id); });
-        if (target == ticket.expected.end()) { item.tray_id = -1; continue; }
+        if (target == ticket.expected.end()) {
+            item.tray_id = -1;
+            item.ams_id.clear();
+            item.slot_id.clear();
+            continue;
+        }
         item.tray_id = target->tray_id; item.ams_id = target->ams_id; item.slot_id = target->slot_id;
-        item.color = ticket.target_colors.at(target->project_index); item.ctype = 0; item.colors.clear();
+        item.color = HaMaterialBinding::rgb(target->color) + "FF"; item.ctype = 0; item.colors.clear();
         item.mapping_result = 0;
     }
 }
@@ -119,7 +164,8 @@ inline std::vector<HaMaterialBinding::Resolved> verify_mapping(const Ticket &tic
     for (const auto &row : current) {
         const auto expected = std::find_if(ticket.expected.begin(),ticket.expected.end(),[&](const auto &item) { return item.project_index == row.project_index; });
         if (expected == ticket.expected.end() || row.slot != expected->slot || row.revision != expected->revision ||
-            row.tray_id != expected->tray_id || row.spool_uuid != expected->spool_uuid)
+            row.tray_id != expected->tray_id || row.spool_uuid != expected->spool_uuid ||
+            row.manual_external != expected->manual_external)
             throw std::runtime_error("A printer slot changed after material mapping; reopen the print dialog");
     }
     return current;
@@ -128,8 +174,10 @@ inline void before_dispatch(const Ticket &ticket, const std::string &job_uuid, c
     const nlohmann::json &preheat = {}, const std::function<void()> &begin_claim = {})
 {
     nlohmann::json allocations = nlohmann::json::array();
-    for (const auto &row : verify_mapping(ticket,job_uuid))
+    for (const auto &row : verify_mapping(ticket,job_uuid)) {
         allocations.push_back({{"filament_index",row.project_index},{"spool_uuid",row.spool_uuid},{"slot",row.slot},{"revision",row.revision}});
+        if (row.manual_external) allocations.back()["manual_external"] = true;
+    }
     nlohmann::json data = {{"printer_id",ticket.printer_id},{"print_name",print_name},{"allocations",allocations}};
     if (!preheat.is_null()) data["preheat"] = preheat;
     // Mark uncertainty only once local mapping validation has succeeded, before

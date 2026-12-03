@@ -539,27 +539,53 @@ class Provider:
                     raise Conflict('The HA preheat coordinator is unavailable; review this print attempt')
                 physical=self.settings.get('provider_printer_id')
                 if not physical or data.get('printer_id')!=physical:raise Conflict('Physical printer identity does not match HA configuration')
-                native_job=next(j for j in self.snapshot(db)['native_bundle']['tables']['print_jobs'] if j['id']==ident)
+                snapshot=self.snapshot(db)
+                native_job=next(j for j in snapshot['native_bundle']['tables']['print_jobs'] if j['id']==ident)
                 if native_job.get('printer_id')!=physical:raise Conflict('Reserved job belongs to another physical printer')
                 if job['state']!='reserved' or job['settlement']:raise Conflict('Only a reserved job may be prepared')
                 if intent:raise Conflict('Dispatch is already prepared; retry its original request')
                 if db.execute("SELECT 1 FROM provider_dispatch WHERE status IN ('prepared','accepted','uncertain','observing')").fetchone():raise Conflict('Another dispatch requires completion or review')
                 observed=db.execute("SELECT state,job_uuid FROM observations WHERE provider='duck-poop'").fetchone()
                 if observed and (observed['job_uuid'] or observed['state'] in ('prepare','running','pause')):raise Conflict('Printer observer is busy')
-                mapped=json.loads(job['allocations']);bindings=data.get('allocations')
+                mapped=json.loads(job['allocations'])
+                bindings=data.get('allocations')
                 if not mapped or not isinstance(bindings,list) or len(bindings)!=len(mapped):raise Conflict('Provide every reserved filament binding')
+                required_fields={'filament_index','spool_uuid','slot','revision'}
+                allowed_fields=required_fields | {'manual_external'}
+                for binding in bindings:
+                    if (not isinstance(binding,dict) or not required_fields <= binding.keys() <= allowed_fields
+                            or type(binding['filament_index']) is not int or type(binding['revision']) is not int
+                            or not isinstance(binding['spool_uuid'],str) or not isinstance(binding['slot'],str)
+                            or ('manual_external' in binding and binding['manual_external'] is not True)):
+                        raise ValueError('Invalid filament binding')
+                manual_count=sum(binding.get('manual_external') is True for binding in bindings)
+                if manual_count and (manual_count<2 or manual_count!=sum(binding['slot']=='EXT' for binding in bindings)):
+                    raise Conflict('Manual external dispatch requires at least two bindings and all EXT bindings marked')
+                slots={slot['id']:slot for slot in snapshot['slots']}
+                mounted={slot['spool_uuid']:slot['id'] for slot in slots.values() if slot['spool_uuid']}
+                spools={spool['uuid']:spool for spool in snapshot['spools']}
                 seen=set()
                 for binding in bindings:
-                    if set(binding)!={'filament_index','spool_uuid','slot','revision'} or type(binding['filament_index']) is not int or type(binding['revision']) is not int:raise ValueError('Invalid filament binding')
                     index=binding['filament_index']
                     allocation=next((a for a in mapped if a.get('filament_index')==index),None)
-                    if index in seen or not allocation or allocation['spool_uuid']!=binding['spool_uuid']:raise Conflict('Reserved roll differs from project binding')
+                    roll=binding['spool_uuid']
+                    if index in seen or not allocation or allocation['spool_uuid']!=roll:raise Conflict('Reserved roll differs from project binding')
                     seen.add(index)
-                    slot=db.execute('SELECT * FROM slots WHERE id=?',(binding['slot'],)).fetchone()
-                    spool=db.execute('SELECT * FROM spools WHERE uuid=?',(binding['spool_uuid'],)).fetchone()
-                    if not slot or slot['spool_uuid']!=binding['spool_uuid'] or slot['revision']!=binding['revision']:raise Conflict('HA slot changed before dispatch')
-                    meta=json.loads(spool['data']) if spool else {}
-                    if not spool or spool['remaining_mg']<=0 or meta.get('status','active')!='active' or meta['color']!=allocation['color'] or meta['material_preset']!=allocation['material_preset']:raise Conflict('Reserved material no longer matches HA roll')
+                    slot=slots.get(binding['slot'])
+                    spool=spools.get(roll)
+                    if not slot or slot['revision']!=binding['revision']:raise Conflict('HA slot changed before dispatch')
+                    if binding.get('manual_external'):
+                        if not snapshot['manual_external_mapping'] or binding['slot']!='EXT':
+                            raise Conflict('Manual external bindings require the configured EXT slot')
+                        if allocation.get('slot') not in ('EXT','unassigned') or mounted.get(roll) not in (None,'EXT'):
+                            raise Conflict('Manual external roll is allocated or mounted in another slot')
+                        if not spool or spool['available_mg']<0:
+                            raise Conflict('Manual external reservation exceeds available stock')
+                    elif slot['spool_uuid']!=roll:
+                        raise Conflict('HA slot changed before dispatch')
+                    if (not spool or spool['remaining_mg']<=0 or spool.get('status','active')!='active'
+                            or spool['color']!=allocation['color'] or spool['material_preset']!=allocation['material_preset']):
+                        raise Conflict('Reserved material no longer matches HA roll')
                 print_name=data.get('print_name',job['name']);text(print_name)
                 # Material binding validation, fresh readiness claim and durable
                 # dispatch intent share this transaction. A failed insert rolls

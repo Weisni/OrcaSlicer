@@ -12304,6 +12304,26 @@ msgstr "Externen Spulenwechsel während des Druckens für Mehrfarben-Druck manue
 msgid "Multi-color with external"
 msgstr "Mehrfarben mit externen Spulen"
 
+# AI Translated
+msgid "Assign at least two filaments to the external spool for manual changes."
+msgstr "Weise der externen Spule mindestens zwei Filamente für den manuellen Wechsel zu."
+
+# AI Translated
+msgid "Update the Quack Materials integration in Home Assistant to use Multi-color with external."
+msgstr "Aktualisiere die Integration Quack Materials in Home Assistant, um „Mehrfarben mit externen Spulen“ zu verwenden."
+
+# AI Translated
+msgid "An HA roll assigned to an AMS slot must use that slot."
+msgstr "Eine einem AMS-Slot zugewiesene HA-Rolle muss diesen Slot verwenden."
+
+# AI Translated
+msgid "The external spool mapping includes a filament unused by this plate."
+msgstr "Der externen Spule wurde ein Filament zugewiesen, das diese Druckplatte nicht verwendet."
+
+# AI Translated
+msgid "Select a current Bambu network plug-in to use Multi-color with external."
+msgstr "Wähle ein aktuelles Bambu-Netzwerk-Plugin, um „Mehrfarben mit externen Spulen“ zu verwenden."
+
 msgid "Your filament grouping method in the sliced file is not optimal."
 msgstr "Ihre Filament-Gruppierungsmethode in der gesliceten Datei ist nicht optimal."
 
