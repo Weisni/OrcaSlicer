@@ -32503,3 +32503,14 @@ msgstr ""
 
 msgid "The printer is paused and waiting for the filament specified by the print job."
 msgstr ""
+
+#, c-format
+msgid "Filament %d (%s)"
+msgstr ""
+
+#, c-format
+msgid "External filament for this step according to the sent G-code: %s."
+msgstr ""
+
+msgid "The printer did not identify a unique filament. Planned external filaments for this layer, in order of first use:"
+msgstr ""

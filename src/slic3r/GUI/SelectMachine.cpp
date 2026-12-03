@@ -4118,6 +4118,26 @@ void SelectMachineDialog::on_send_print()
         m_print_job->task_timelapse_use_internal = (m_timelapse_storage == "internal");
     }
 
+    const bool external_change = ha_ticket ? !ha_ticket->manual_external.empty() : m_ext_change_assist;
+    if (m_print_type == PrintFromType::FROM_NORMAL && obj_->printer_type == "N7" && external_change) {
+        const auto external = HaMaterialPrint::external_indices(m_ams_mapping_result, external_change);
+        const auto &bundle = *wxGetApp().preset_bundle;
+        for (const auto &row : m_ams_mapping_result) {
+            if (row.id < 0 || !external.count(static_cast<size_t>(row.id)))
+                continue;
+            const auto index = static_cast<size_t>(row.id);
+            std::string name = row.type;
+            if (index < bundle.filament_presets.size()) {
+                if (const auto *preset = bundle.filaments.find_preset(bundle.filament_presets[index]))
+                    name = HaMaterialProvider::display_name(bundle, index, *preset);
+            }
+            auto color = HaMaterialBinding::rgb(row.color);
+            if (color.size() != 6 || color.find_first_not_of("0123456789ABCDEF") != std::string::npos)
+                color.clear();
+            m_print_job->external_filaments.emplace(row.id, ExternalFilamentPlan::Filament{std::move(name), std::move(color)});
+        }
+    }
+
     m_print_job->set_print_config(
         MachineBedTypeString[0],
         (m_checkbox_list["bed_leveling"]->getValue() == "on"),
@@ -4125,7 +4145,7 @@ void SelectMachineDialog::on_send_print()
         false,
         timelapse_option,
         true,
-        ha_ticket ? !ha_ticket->manual_external.empty() : m_ext_change_assist,
+        external_change,
         m_checkbox_list["bed_leveling"]->getValueInt(),
         m_checkbox_list["flow_cali"]->getValueInt(),
         m_checkbox_list["nozzle_offset_cali"]->getValueInt(),

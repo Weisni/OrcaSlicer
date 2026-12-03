@@ -1,17 +1,21 @@
 #include "DeviceErrorDialog.hpp"
 #include "HMS.hpp"
+#include "DeviceCore/DevHMS.h"
 
 #include "Widgets/Button.hpp"
+#include "GUI.hpp"
 #include "GUI_App.hpp"
 #include "MainFrame.hpp"
 #include "ReleaseNote.hpp"
 #include "wxExtensions.hpp"
 
+#include <algorithm>
 #include <unordered_set>
 #include <string>
 #include <wx/gdicmn.h>
 #include "slic3r/GUI/GUI_Utils.hpp"
 #include "libslic3r/Utils.hpp"
+#include "libslic3r/ExternalFilamentPlan.hpp"
 #include "slic3r/GUI/Widgets/Label.hpp"
 #include <wx/event.h>
 #include <boost/log/trivial.hpp>
@@ -370,9 +374,55 @@ wxString DeviceErrorDialog::parse_error_level(int error_code)
 }
 
 static const std::unordered_set<std::string> s_jump_liveview_error_codes = { "0300-8003", "0300-8002", "0300-800A"};
+
+static wxString external_filament_hint(MachineObject &machine, int error_code)
+{
+    // The remove-filament HMS event is a separate step and must never show a load instruction.
+    if ((error_code != 0x07FFC030 && error_code != 0x07FF8006 && error_code != 0x07FF8007) ||
+        !machine.is_in_printing_pause() || !machine.external_filament_job)
+        return {};
+    if (const auto *hms = machine.GetHMS()) {
+        const auto &items = hms->GetHMSItems();
+        if (std::any_of(items.begin(), items.end(), [](const DevHMSItem &item) {
+                return item.get_long_error_code() == "07FF200000020004";
+            }))
+            return {};
+    }
+    auto &job = *machine.external_filament_job;
+    if (!job.matches(machine.job_id_, machine.subtask_name))
+        return {};
+
+    const auto hint = job.plan.hint(machine.curr_layer, machine.mc_print_line_number);
+    const auto describe = [&](int id) {
+        const auto &filament = job.plan.filament(id);
+        wxString details = from_u8(filament.name);
+        if (!filament.rgb.empty()) {
+            if (!details.empty())
+                details += " ";
+            details += "#" + from_u8(filament.rgb);
+        }
+        if (details.empty())
+            return wxString::Format(_L("Filament %d"), id + 1);
+        // TRN: The number is the slot in the sliced project, followed by its name and color.
+        return wxString::Format(_L("Filament %d (%s)"), id + 1, details);
+    };
+    if (hint.target)
+        return wxString::Format(_L("External filament for this step according to the sent G-code: %s."), describe(*hint.target));
+    if (hint.candidates.empty())
+        return {};
+
+    wxString candidates;
+    for (const int id : hint.candidates)
+        candidates += "\n" + describe(id);
+    return _L("The printer did not identify a unique filament. Planned external filaments for this layer, in order of first use:") + candidates;
+}
+
 wxString DeviceErrorDialog::show_error_code(int error_code)
 {
-    if (m_error_code == error_code) { return wxEmptyString;}
+    const bool same_error = m_error_code == error_code;
+    auto filament_hint = external_filament_hint(*m_obj, error_code);
+    if (same_error && filament_hint == m_filament_hint)
+        return wxEmptyString;
     m_error_code = error_code;
     if (wxGetApp().get_hms_query()->is_internal_error(m_obj, error_code)) { return wxEmptyString;}
 
@@ -388,6 +438,13 @@ wxString DeviceErrorDialog::show_error_code(int error_code)
             error_msg += "\n" + wxString::Format(_L("Layer: %d/%d"), m_obj->curr_layer, m_obj->total_layers);
     }
     if (error_msg.IsEmpty()) { error_msg = _L("Unknown error."); }
+    m_filament_hint = std::move(filament_hint);
+    if (!m_filament_hint.empty())
+        error_msg += "\n\n" + m_filament_hint;
+    if (same_error) {
+        set_message_text(error_msg);
+        return error_msg;
+    }
 
     /* parse error level */
     wxString error_level = parse_error_level(error_code);
@@ -510,13 +567,16 @@ void DeviceErrorDialog::update_contents(const wxString& title, const wxString& t
     m_error_code_label->SetMinSize(wxSize(FromDIP(300), -1));
     m_error_code_label->SetLabelText(error_code_msg);
 
-    /* error message*/
+    /* dialog title*/
+    SetTitle(title);
+    set_message_text(text);
+}
+
+void DeviceErrorDialog::set_message_text(const wxString &text)
+{
     m_error_msg_label->SetMaxSize(wxSize(FromDIP(300), -1));
     m_error_msg_label->SetMinSize(wxSize(FromDIP(300), -1));
     m_error_msg_label->SetLabelText(text);
-
-    /* dialog title*/
-    SetTitle(title);
 
     /* update layout*/
     {
@@ -544,7 +604,7 @@ void DeviceErrorDialog::update_contents(const wxString& title, const wxString& t
         Layout();
         Fit();
     }
-};
+}
 
 void DeviceErrorDialog::on_button_click(ActionButton btn_id)
 {

@@ -51,6 +51,7 @@ add_executable(${_TEST_NAME}_tests
     test_ha_job_preheat.cpp
     test_ha_material_source.cpp
     test_ha_material_binding.cpp
+    test_external_filament_plan.cpp
     test_ha_material_refresh.cpp
     test_ha_material_preset.cpp
     test_ha_material_profile_payload.cpp

@@ -94,6 +94,7 @@ public:
 
 public:
     wxString show_error_code(int error_code);
+    bool is_for_machine(const MachineObject *machine) const { return m_obj == machine; }
     void     set_action_json(const nlohmann::json &action_json) { m_action_json = action_json; }
 
 protected:
@@ -118,6 +119,8 @@ private:
     MachineObject* m_obj;
 
     int m_error_code = 0;
+    wxString m_filament_hint;
+    void set_message_text(const wxString &text);
     std::unordered_set<Button*> m_used_button;
 
     wxWebRequest web_request;

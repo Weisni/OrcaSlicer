@@ -1,0 +1,49 @@
+#include <catch2/catch_test_macros.hpp>
+#include <sstream>
+#include "libslic3r/ExternalFilamentPlan.hpp"
+
+using namespace Slic3r;
+
+TEST_CASE("External filament prompts follow the sent G-code", "[external_filament_plan]")
+{
+    std::istringstream gcode(
+        "  M620 S6A ; first filament\r\n  T6\r\n  M621 S6A\r\n"
+        "; CHANGE_LAYER\nM620.11 P1 L0 I6 E-18\nM620 S5A\nM400\nT5\nM400\nM621 S5A\n"
+        "M620 S2A\nT2\nM621 S2A\n"
+        "; CHANGE_LAYER\nM620 S5A\nT5\nM621 S5A\nM620 S6A\nT6\nM621 S6A\n"
+        "; CHANGE_LAYER\nM620 S4A\nT3\nM621 S4A\nM620 S2A\nT2\nM621 S2A\n"
+        "; CHANGE_LAYER\nG1 X1\n");
+    const auto plan = ExternalFilamentPlan::read(gcode, {{3, {"Red", "FF0000"}},
+        {4, {"Yellow", "FFFF00"}}, {5, {"Skin Beige", "CDB085"}}, {6, {"Grey", "9FA694"}}});
+
+    CHECK(plan.hint(0, 0).target == 6);
+    CHECK(plan.hint(1, 0).candidates == std::vector<int>{6, 5});
+    CHECK_FALSE(plan.hint(1, 0).target);
+    CHECK(plan.hint(1, 8).target == 5);
+    CHECK_FALSE(plan.hint(1, 6).target);
+    CHECK_FALSE(plan.hint(1, 12).target);
+    CHECK(plan.hint(2, 8).candidates == std::vector<int>{5, 6});
+    CHECK_FALSE(plan.hint(2, 8).target);
+    CHECK(plan.hint(3, 0).candidates == std::vector<int>{6});
+    CHECK(plan.hint(4, 0).candidates.empty());
+    CHECK(plan.hint(5, 0).candidates.empty());
+    CHECK(plan.filament(5).name == "Skin Beige");
+}
+
+TEST_CASE("External filament hints stay with the dispatched job", "[external_filament_plan]")
+{
+    ExternalFilamentJob job;
+    job.project_name = "Color test";
+    job.preset_name = "Color test_plate_1";
+    job.previous_job_id = "100";
+    CHECK_FALSE(job.matches("100", "Color test"));
+    CHECK_FALSE(job.matches("0", "Color test"));
+    CHECK_FALSE(job.matches("101", "Another job"));
+    CHECK(job.matches("101", "Color test_plate_1"));
+    CHECK_FALSE(job.matches("102", "Color test"));
+    CHECK(job.matches("101", "Color test"));
+
+    job.job_id = "103";
+    CHECK_FALSE(job.matches("102", "Color test"));
+    CHECK(job.matches("103", ""));
+}

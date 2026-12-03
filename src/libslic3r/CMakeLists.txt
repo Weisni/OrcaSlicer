@@ -577,6 +577,8 @@ set(lisbslic3r_sources
     FilamentGroup.cpp
     FilamentInventory.hpp
     FilamentInventory.cpp
+    ExternalFilamentPlan.hpp
+    ExternalFilamentPlan.cpp
     FilamentGroupUtils.hpp
     FilamentGroupUtils.cpp
     MultiNozzleUtils.hpp

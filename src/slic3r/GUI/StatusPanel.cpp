@@ -1,4 +1,5 @@
 #include "StatusPanel.hpp"
+#include "libslic3r/ExternalFilamentPlan.hpp"
 #include "I18N.hpp"
 #include "IPrinterAgent.hpp"
 #include "Widgets/Label.hpp"
@@ -3098,24 +3099,28 @@ void StatusPanel::update_error_message()
 {
     if (!obj) return;
 
-    static int last_error = -1;
+    if (auto &job = obj->external_filament_job; job) {
+        if (obj->is_in_printing())
+            job->matches(obj->job_id_, obj->subtask_name);
+        else if (obj->is_printing_finished() && !job->job_id.empty() && job->job_id == obj->job_id_)
+            job.reset();
+    }
 
     if (obj->print_error <= 0) {
         error_info_reset();
-    } else if (obj->print_error != last_error) {
-        /* clear old dialog */
-        if (m_print_error_dlg) { delete m_print_error_dlg; }
-
-        /* show device error message*/
-        m_print_error_dlg = new DeviceErrorDialog(obj, this);
-        wxString error_msg = m_print_error_dlg->show_error_code(obj->print_error);
-        BOOST_LOG_TRIVIAL(info) << "print error: device error code = "<< obj->print_error;
-
-        /* show error message on task panel */
-        if(!error_msg.IsEmpty()) { m_project_task_panel->show_error_msg(error_msg); }
+        m_dialog_print_error = 0;
+        return;
     }
 
-    last_error = obj->print_error;
+    if (m_dialog_print_error != obj->print_error || !m_print_error_dlg || !m_print_error_dlg->is_for_machine(obj)) {
+        delete m_print_error_dlg;
+        m_print_error_dlg = new DeviceErrorDialog(obj, this);
+        m_dialog_print_error = obj->print_error;
+        BOOST_LOG_TRIVIAL(info) << "print error: device error code = " << obj->print_error;
+    }
+    const wxString error_msg = m_print_error_dlg->show_error_code(obj->print_error);
+    if (!error_msg.empty())
+        m_project_task_panel->show_error_msg(error_msg);
 }
 
 void StatusPanel::show_printing_status(bool ctrl_area, bool temp_area)

@@ -2639,6 +2639,7 @@ void MachineObject::reset()
     network_wired = false;
     dev_connection_name = "";
     job_id_ = "";
+    mc_print_line_number = 0;
     jobState_ = 0;
     m_plate_index = -1;
     device_cert_installed = false;
@@ -3499,8 +3500,11 @@ int MachineObject::parse_json(std::string tunnel, std::string payload, bool key_
                             mc_left_time = j["print"]["mc_remaining_time"].get<int>() * 60;
                     }
                     if (jj.contains("print_error")) {
-                        if (jj["print_error"].is_number())
+                        if (jj["print_error"].is_number()) {
+                            if (print_error != jj["print_error"].get<int>())
+                                mc_print_line_number = 0;
                             print_error = jj["print_error"].get<int>();
+                        }
                     }
                     // Orca: keep the failure-snapshot id only while an error is active, so a stale
                     // id can't leak into a later unrelated error dialog once the failure clears.
@@ -3523,10 +3527,6 @@ int MachineObject::parse_json(std::string tunnel, std::string payload, bool key_
                         if (jj.contains("hw_switch_state")) {
                             hw_switch_state = jj["hw_switch_state"].get<int>();
                             m_extder_system->m_extders[MAIN_EXTRUDER_ID].m_ext_has_filament = hw_switch_state;
-                        }
-                        if (jj.contains("mc_print_line_number")) {
-                            if (jj["mc_print_line_number"].is_string() && !jj["mc_print_line_number"].is_null())
-                                mc_print_line_number = atoi(jj["mc_print_line_number"].get<std::string>().c_str());
                         }
                     }
                     if (!key_field_only) {
@@ -3606,10 +3606,26 @@ int MachineObject::parse_json(std::string tunnel, std::string payload, bool key_
                     }
                     if (jj.contains("job_id")) {
                         is_support_wait_sending_finish = true;
-                        this->job_id_ = DevJsonValParser::get_longlong_val(jj["job_id"]);
+                        const auto reported_job_id = DevJsonValParser::get_longlong_val(jj["job_id"]);
+                        if (job_id_ != reported_job_id)
+                            mc_print_line_number = 0;
+                        job_id_ = reported_job_id;
                     }
                     else {
                         is_support_wait_sending_finish = false;
+                    }
+                    // A running cursor can point to an earlier switch when a new pause arrives.
+                    if (!is_in_printing_pause() || print_error <= 0) {
+                        mc_print_line_number = 0;
+                    } else if (!key_field_only && j_pre.contains("print")) {
+                        const auto &report = j_pre["print"];
+                        if (const auto line = report.find("mc_print_line_number"); line != report.end()) {
+                            const auto value = DevJsonValParser::get_longlong_val(*line);
+                            int cursor = 0;
+                            const auto end = value.data() + value.size();
+                            const auto parsed = std::from_chars(value.data(), end, cursor);
+                            mc_print_line_number = parsed.ec == std::errc{} && parsed.ptr == end && cursor > 0 ? cursor : 0;
+                        }
                     }
 
                     if (jj.contains("subtask_name")) {
@@ -4228,7 +4244,10 @@ int MachineObject::parse_json(std::string tunnel, std::string payload, bool key_
                     BOOST_LOG_TRIVIAL(info) << "parse_json, ack of project_prepare = " << j.dump(4);
                     if (m_agent) {
                         if (jj.contains("job_id")) {
-                            this->job_id_ = DevJsonValParser::get_longlong_val(jj["job_id"]);
+                            const auto reported_job_id = DevJsonValParser::get_longlong_val(jj["job_id"]);
+                            if (job_id_ != reported_job_id)
+                                mc_print_line_number = 0;
+                            job_id_ = reported_job_id;
                         }
                     }
 

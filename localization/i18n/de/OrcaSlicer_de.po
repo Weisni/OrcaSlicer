@@ -12328,6 +12328,20 @@ msgstr "Wähle ein aktuelles Bambu-Netzwerk-Plugin, um „Mehrfarben mit externe
 msgid "The printer is paused and waiting for the filament specified by the print job."
 msgstr "Der Druck ist angehalten. Der Drucker wartet auf das im Druckauftrag vorgesehene Filament."
 
+# AI Translated
+#, c-format
+msgid "Filament %d (%s)"
+msgstr "Filament %d (%s)"
+
+# AI Translated
+#, c-format
+msgid "External filament for this step according to the sent G-code: %s."
+msgstr "Für diesen Schritt ist laut gesendetem G-Code folgendes externes Filament vorgesehen: %s."
+
+# AI Translated
+msgid "The printer did not identify a unique filament. Planned external filaments for this layer, in order of first use:"
+msgstr "Der Drucker hat das Filament nicht eindeutig gemeldet. Externe Filamente dieser Schicht in der Reihenfolge ihres ersten Einsatzes:"
+
 msgid "Your filament grouping method in the sliced file is not optimal."
 msgstr "Ihre Filament-Gruppierungsmethode in der gesliceten Datei ist nicht optimal."
 

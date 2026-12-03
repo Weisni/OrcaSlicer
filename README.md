@@ -96,6 +96,10 @@ separate maintainers and release channels.
 - [x] Explain the P2S filament-wait code `07FF-C030` when the installed HMS
   catalog has no entry. Show the reported layer when available for comparison
   with the sliced filament sequence.
+- [ ] Validate the P2S load prompt with the device. Quack reads the sent G-code
+  for project filament numbers, names and colors, and lists the layer's planned
+  external filaments when the requested target is ambiguous. Removal stays a
+  separate firmware step. The hint is available in the sending Quack session.
 - [ ] Verify which firmware telemetry identifies the requested logical filament
   when several project colors share the external spool.
 - [ ] Validate an end-to-end manual external print on the paired P2S with

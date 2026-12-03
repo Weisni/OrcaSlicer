@@ -9,6 +9,7 @@
 #include <exception>
 #include <cstddef>
 #include "libslic3r/PrintConfig.hpp"
+#include "libslic3r/ExternalFilamentPlan.hpp"
 #include "libslic3r/HaJobPreheat.hpp"
 #include "Job.hpp"
 #include "slic3r/GUI/DeviceCore/DevStorage.h" 
@@ -59,6 +60,7 @@ class PrintJob : public Job
     std::function<void()> m_enter_ip_address_fun_fail{ nullptr };
     std::function<void()> m_enter_ip_address_fun_success{ nullptr };
     Plater *m_plater;
+    std::shared_ptr<ExternalFilamentJob> m_external_filament_job;
 
 public:
     struct InventoryBambuBaseline {
@@ -72,6 +74,7 @@ public:
 
     PrintPrepareData job_data;
     PlateListData    plate_data;
+    ExternalFilamentPlan::Filaments external_filaments;
 
     void prepare();
     PrintJob(std::string dev_id = "");

@@ -65,6 +65,8 @@
 
 namespace Slic3r {
 
+struct ExternalFilamentJob;
+
 namespace GUI
 {
 class DeviceErrorDialog; // Previous definitions
@@ -464,6 +466,7 @@ public:
     int     mc_print_sub_stage;
     int     mc_print_error_code;
     int     mc_print_line_number;
+    std::shared_ptr<ExternalFilamentJob> external_filament_job;
     int     mc_print_percent;       /* left print progess in percent */
     int     mc_left_time;           /* left time in seconds */
     int     last_mc_print_stage;
