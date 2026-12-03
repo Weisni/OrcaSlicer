@@ -108,9 +108,9 @@ separate maintainers and release channels.
 - [ ] Validate the Quack Materials Companion App notification and optional QR
   or NFC verification during a real P2S external filament load. The scan does
   not change slot assignments, stock, or the printer's resume flow.
-- [ ] Build and verify the portable Windows x64 test package from PR #26.
-- [ ] Run targeted regressions, complete native tests and a capped-parallel
-  Windows x64 build before release qualification.
+- [x] Build and verify the portable Windows x64 test package from PR #26.
+- [x] Run targeted regressions, complete native tests and a capped-parallel
+  Windows x64 candidate build.
 - [ ] Decide whether to backport the reviewed post-2.5.3 Orca `main` candidates,
   preferably the platform guards and G-code correctness fixes in a separate PR,
   or wait for the next official maintenance release.
