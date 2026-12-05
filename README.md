@@ -74,6 +74,10 @@ separate maintainers and release channels.
 
 ## Development progress and open tasks
 
+### QuackSlicer 2.5.28: stable imported slice previews
+
+See the [2.5.28 release notes](docs/releases/2.5.28.md) for the fix and validation gate.
+
 ### OrcaSlicer 2.5.3 / Bambu Studio 2.9.2 sync
 
 - [x] Pin QuackSlicer 2.5.26, the four official OrcaSlicer 2.5.x stable

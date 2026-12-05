@@ -2287,6 +2287,48 @@ TEST_CASE("Reapplying an unchanged config after slicing reports no change", "[Mu
     CHECK(status == PrintBase::APPLY_STATUS_UNCHANGED);
 }
 
+TEST_CASE("A painted plate keeps its exported G-code after reapplying a stale manual nozzle volume map", "[MultiFilament][Regression]")
+{
+    const bool tower = GENERATE(true, false);
+    auto config = multifilament_config(2, {
+        { "filament_map_mode",                "Manual" },
+        { "filament_map",                     "1,2" },
+        { "filament_volume_map",              "0,0" },
+        { "filament_nozzle_map",              "0,0" },
+        { "nozzle_volume_type",               "High Flow" },
+        { "extruder_nozzle_stats",            "High Flow#1" },
+        { "extruder_max_nozzle_count",        "1" },
+        { "enable_prime_tower",               tower ? "1" : "0" },
+        { "independent_support_layer_height", "1" },
+        { "wipe_tower_x",                     "50" },
+        { "wipe_tower_y",                     "50" },
+        { "gcode_comments",                   "1" },
+    });
+
+    Model model;
+    Print print;
+    init_print({ cube(10) }, print, model, config);
+    auto *volume = model.objects.front()->volumes.front();
+    TriangleSelector selector(volume->mesh());
+    selector.set_facet(4, EnforcerBlockerType::Extruder2);
+    selector.set_facet(5, EnforcerBlockerType::Extruder2);
+    REQUIRE(volume->mmu_segmentation_facets.set(selector));
+    print.apply(model, config);
+    print.process();
+    REQUIRE_FALSE(Test::gcode(print).empty());
+    REQUIRE(print.is_step_done(psGCodeExport));
+    CHECK(print.config().filament_volume_map.values == std::vector<int>({ nvtHighFlow, nvtHighFlow }));
+    CHECK(print.config().independent_support_layer_height.value == !tower);
+    CHECK(print.apply(model, config) == PrintBase::APPLY_STATUS_UNCHANGED);
+    CHECK(print.is_step_done(psGCodeExport));
+    CHECK(config.option<ConfigOptionInts>("filament_volume_map")->values == std::vector<int>({ 0, 0 }));
+    CHECK(config.opt_bool("independent_support_layer_height"));
+
+    config.set_deserialize_strict("layer_height", "0.24");
+    CHECK(print.apply(model, config) == PrintBase::APPLY_STATUS_INVALIDATED);
+    CHECK_FALSE(print.is_step_done(psGCodeExport));
+}
+
 static DynamicPrintConfig short_change_length_config() {
     DynamicPrintConfig config = multifilament_config(2, {
         // One value for two filaments: the tower must not read past it.

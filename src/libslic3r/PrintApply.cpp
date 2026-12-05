@@ -1457,6 +1457,22 @@ Print::ApplyStatus Print::apply(const Model &model, DynamicPrintConfig new_full_
 
     different_extruder = new_full_config.support_different_extruders(extruder_count);
     extruder_volume_type_count = new_full_config.get_extruder_nozzle_volume_count(extruder_count, nozzle_volume_types);
+    // A project saved for a different printer can retain manual Standard volume
+    // assignments even on a single-nozzle printer with only a High Flow nozzle.
+    // ToolOrdering writes the only possible volume back after slicing. Canonicalize
+    // the same effective assignment before diffing and expanding filament profiles,
+    // or a subsequent apply discards the finished preview. Do not rewrite the
+    // persisted choices or touch Hybrid/multiple-nozzle assignments.
+    const auto *map_mode = new_full_config.option<ConfigOptionEnum<FilamentMapMode>>("filament_map_mode");
+    if (map_mode && map_mode->value == fmmManual && extruder_count == 1 &&
+        nozzle_volume_types.size() == 1 && nozzle_volume_types.front().size() == 1 &&
+        nozzle_volume_types.front().front() != nvtHybrid) {
+        const auto *diameters = new_full_config.option<ConfigOptionFloats>("filament_diameter");
+        auto *volumes = new_full_config.option<ConfigOptionInts>("filament_volume_map", true);
+        if (diameters && !diameters->values.empty())
+            volumes->values.assign(diameters->values.size(), static_cast<int>(nozzle_volume_types.front().front()));
+    }
+
     if (!extruder_applied) {
         if ((extruder_count > 1) || different_extruder) {
             // variant_2 must be processed first, because variant_1 will make `printer_extruder_id` and `printer_extruder_variant` half of the size that makes `get_index_for_extruder` no longer work properly
