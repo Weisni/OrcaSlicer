@@ -107,7 +107,7 @@ jobs:
           exit ${PIPESTATUS[0]}
       # The validator above is the nightly build of main, so it cannot slice profiles that use
       # settings a PR adds to the engine: it reports their placeholders as undefined.
-      # A manual all-platform build can slice using a validator built from the PR.
+      # The Windows release build slices the profiles using its own validator.
       - name: Detect engine changes
         id: engine_changes
         if: ${{ github.event_name == 'pull_request' }}
@@ -115,7 +115,7 @@ jobs:
           base=${{ github.event.pull_request.base.sha }}
           if git fetch --no-tags --depth=1 origin "$base" && ! git diff --quiet "$base" HEAD -- src/; then
             echo "changed=true" >> "$GITHUB_OUTPUT"
-            echo "::notice::This PR changes src/. To slice the profiles with this revision's validator, run the optional all-platform build."
+            echo "::notice::This PR changes src/. The Windows release build slices profiles with the validator compiled from its own revision."
           fi
       # Slice a two-colour cube through every printer, and through every system process/filament whose
       # templates no printer's own slice reaches, so every custom g-code and filename_format shipped is

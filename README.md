@@ -163,20 +163,27 @@ See the [2.5.26 release notes](docs/releases/2.5.26.md).
 
 ### Building and publishing releases
 
-- Merge the version change in `version.inc` into `main` to start **Build
-  QuackSlicer**. Pull requests run targeted checks without building packages.
-  The default build tests Windows x64 and produces the installer, portable ZIP,
-  and installer checksum in the same run. The HA regression gate also runs.
-- For a multi-platform release, set the repository Actions variable
-  `QUACK_RELEASE_PLATFORMS` to `all` before merging the version change, so the
-  first build includes every platform. For manual builds, choose `all` in
-  **Build QuackSlicer**. Reset or remove the variable for Windows-only releases.
+- Merge the version change in `version.inc` and start **Build QuackSlicer**
+  once on `main`. Release builds are manual and limited to hosted Windows x64.
+  Pull requests still run the checks relevant to the changed files.
+- The release workflow checks its asset and tag validation scripts, the Windows
+  build scripts and the Home Assistant tests before compiling. It uses the
+  Windows profile validator to slice the bundled profiles and runs the native
+  test suites from the same build. The installer, portable ZIP and installer
+  checksum come from that run.
 - Create a release draft whose tag matches the source version and whose target
   is the exact successful `main` build SHA. Run **Publish to draft release** on
   `main` with that tag and build run ID. The workflow uses the existing
   artifacts, verifies SHA-256 checksums, and uploads them to the draft. Enable
   `publish` to publish the verified draft in the same run. The build run's
   artifacts must still be available.
+
+The 2.5.28 main release spent about 783 runner job-minutes outside Windows x64.
+Two earlier runs at the same commit also used the full platform matrix on the
+preview branch. The release workflow now has a single Windows build lane and
+one explicit entry point. See the [2.5.28 main build](https://github.com/Weisni/OrcaSlicer/actions/runs/47567692047).
+
+- [ ] Qualify and publish 2.5.29 with the Windows-only release workflow.
 
 ### Local 2.5.25 HA Flush Test
 

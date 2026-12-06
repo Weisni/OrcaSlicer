@@ -167,9 +167,10 @@ Source: user instructions and the root `AGENTS.md`, recorded 2026-09-24.
   preceding test-build changes for the next regular QuackSlicer version.
   Keep the regular build identity and qualify the exact release candidate.
 
-- Build Windows x64 by default. Keep additional platform builds available on
-  explicit selection. Build and test release packages once on `main`, then
-  use that exact run's artifacts for draft upload and authorized publication.
+- Run one manually dispatched, hosted Windows x64 release build on `main`.
+  Run the release, Windows build-script, HA, profile-slicing and native unit
+  checks, and keep file-scoped PR checks. Publish only verified packages from
+  that exact run. Maintain cross-platform source compatibility.
 
 - Keep the open project's filament slots and HA roll bindings when changing
   nozzle diameter on the same single-extruder printer model. Cover the P2S
