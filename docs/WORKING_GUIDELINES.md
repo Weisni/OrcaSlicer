@@ -174,3 +174,8 @@ Source: user instructions and the root `AGENTS.md`, recorded 2026-09-24.
 - Keep the open project's filament slots and HA roll bindings when changing
   nozzle diameter on the same single-extruder printer model. Cover the P2S
   0.4 to 0.6 mm switch with Rapid PETG in A4 and PLA in A1.
+
+- Keep supported nozzle flow choices editable in the project when the physical
+  printer is connected. Users can switch Standard and High Flow without printer
+  synchronization. Use the chosen flow for HA profile lookup and retain the
+  installed-nozzle check at print submission.

@@ -4149,20 +4149,9 @@ void Sidebar::update_presets(Preset::Type preset_type)
         auto diameter = printer_preset.config.opt_string("printer_variant");
         auto extruder_max_nozzle_count = printer_preset.config.option<ConfigOptionIntsNullable>("extruder_max_nozzle_count");
         const bool has_flow_variant = preset_bundle.support_different_extruders();
-        auto *device_manager = wxGetApp().getDeviceManager();
-        const MachineObject *connected_machine = device_manager ? device_manager->get_selected_machine() : nullptr;
-        // Preserve Quack's connected single-nozzle authority on the native flow control.
-        // Multi-extruder and nozzle-rack machines keep their per-extruder Beta controls.
-        const bool hardware_controls_flow = nozzle_diameter->size() == 1 && connected_machine != nullptr &&
-                                            connected_machine->is_info_ready() &&
-                                            wxGetApp().plater() != nullptr &&
-                                            wxGetApp().plater()->is_same_printer_for_connected_and_selected(false);
-        auto update_extruder_variant = [printer_model, extruders_def, extruders, nozzle_volumes_def, nozzle_volumes, extruder_variants,diameter,extruder_max_nozzle_count,has_flow_variant,hardware_controls_flow](ExtruderGroup & extruder, size_t row, int index) {
+        // Flow is a project setting. The print dialog validates the installed nozzle.
+        auto update_extruder_variant = [printer_model, extruders_def, extruders, nozzle_volumes_def, nozzle_volumes, extruder_variants, diameter, extruder_max_nozzle_count, has_flow_variant](ExtruderGroup &extruder, size_t row, int index) {
             ComboBox *combo_flow = extruder.rows[row].flow;
-            combo_flow->Enable(!hardware_controls_flow);
-            combo_flow->SetToolTip(hardware_controls_flow
-                ? _L("The nozzle flow type is controlled by the connected printer. Synchronize the printer to update it.")
-                : _L_CONTEXT("Flow", "Nozzle Flow"));
             combo_flow->Clear();
             // A profile may leave the per-extruder lists shorter than the nozzle count (they are
             // padded when the printer is loaded, but a hand-written preset need not be).
