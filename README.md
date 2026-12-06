@@ -74,6 +74,31 @@ separate maintainers and release channels.
 
 ## Development progress and open tasks
 
+### QuackSlicer 2.5.29: manual nozzle flow in connected projects
+
+See the [2.5.29 release notes](docs/releases/2.5.29.md).
+
+- [x] Reproduce the disabled flow selector for a connected P2S on 2.5.28. A
+  project saved as Standard requests a different HA profile variant from High
+  Flow at the same nozzle diameter.
+- [x] Keep supported project flow choices available when the printer is
+  connected. The existing flow-change handler updates the project, plate
+  assignments and HA profile lookup. The print dialog checks the installed nozzle.
+- [x] Verify the sidebar selector logic with a simulated connected and
+  disconnected P2S. Both 0.4 mm choices work and 0.2 mm still offers only Standard.
+- [x] Exercise the flow-change handler and HA lookup with a synthetic roll.
+  Switching to High Flow restores its published 0.4 mm variant for the same
+  roll. Switching back restores the Standard lookup and remembers the selection.
+- [x] Compile the Windows x64 test build and pass all 2,054 registered
+  `libslic3r` tests, including the 48 focused HA profile and binding cases.
+- [x] Open a copy of the affected Goofy project in the isolated Windows
+  package and switch Standard → High Flow → Standard in the nozzle menu.
+  Verify that the application remembers the selected flow.
+- [ ] Verify the packaged Windows GUI with a connected P2S and a project saved
+  as Standard. Select High Flow without printer synchronization, select a roll
+  with a saved High Flow variant, then switch back to Standard. Check the
+  matching variant and the print dialog's nozzle mismatch check without sending.
+
 ### QuackSlicer 2.5.28: stable imported slice previews
 
 See the [2.5.28 release notes](docs/releases/2.5.28.md) for the fix and validation gate.
