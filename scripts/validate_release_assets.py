@@ -89,6 +89,8 @@ if __name__ == '__main__':
     parser.add_argument('--matrix-file', type=Path, required=True)
     parser.add_argument('--head', required=True)
     parser.add_argument('--remote-json', type=Path)
+    parser.add_argument('--require-windows-x64', action='store_true',
+                        help='Require the hosted Windows x64 release matrix')
     args = parser.parse_args()
     match = re.search(r'set\(SoftFever_VERSION "([^"]+)"\)', args.version_file.read_text())
     if not match:
@@ -98,7 +100,10 @@ if __name__ == '__main__':
         if matrix.get('head_sha') != args.head or type(matrix.get('self_hosted')) is not bool:
             raise ValueError('Source matrix does not match the reviewed build SHA')
         # Historical builds declared only the full-platform matrix.
-        validate(args.directory, args.tag, match[1], matrix['self_hosted'], matrix.get('platforms', 'all'))
+        platforms = matrix.get('platforms', 'all')
+        if args.require_windows_x64 and platforms != 'windows-x64':
+            raise ValueError('Publication requires the Windows x64 release matrix')
+        validate(args.directory, args.tag, match[1], matrix['self_hosted'], platforms)
         if args.remote_json:
             validate_remote(args.directory, json.loads(args.remote_json.read_text()))
     except ValueError as error:

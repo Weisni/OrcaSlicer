@@ -57,16 +57,23 @@ jobs:
           head_sha=$(jq -er --arg repo "$GITHUB_REPOSITORY" --argjson workflow "$workflow_id" '
             select(.workflow_id == $workflow and .head_repository.full_name == $repo
                    and .head_branch == "main" and .conclusion == "success"
-                   and (.event == "push" or .event == "workflow_dispatch")) | .head_sha' <<< "$source") || {
-            echo "::error::Source run must be a successful Build QuackSlicer push or manual run on main."
+                   and .event == "workflow_dispatch") | .head_sha' <<< "$source") || {
+            echo "::error::Source run must be a successful manual Build QuackSlicer run on main."
             exit 1
           }
           gh api --paginate --slurp "$repo/actions/runs/$RUN_ID/jobs?filter=latest&per_page=100" > build-jobs.json
           jq -e '
-            [.[] | .jobs[] | select(.name | startswith("Home Assistant materials regression gate /")) | .conclusion] == ["success"]
+            [.[] | .jobs[] | select(.name == "Release asset gate tests") | .conclusion] == ["success"]
+            and ([.[] | .jobs[] | select(.name == "Windows build script tests") | .conclusion] == ["success"])
+            and ([.[] | .jobs[] | select(.name | startswith("Home Assistant materials regression gate /")) | .conclusion] == ["success"])
+            and ([.[] | .jobs[]
+              | select(.name | startswith("Build Windows x64 /") and endswith("/ Build QuackSlicer"))
+              | select(.conclusion == "success")
+              | .steps[] | select(.name == "Validate bundled Quack profiles by slicing") | .conclusion
+            ] == ["success"])
             and ([.[] | .jobs[] | select(.name | startswith("Windows x64 /")) | .conclusion] == ["success"])
           ' build-jobs.json >/dev/null || {
-            echo "::error::The exact build requires successful HA and Windows x64 unit tests."
+            echo "::error::The exact build requires successful release, build-script, HA, Windows build and native test jobs."
             exit 1
           }
           # The REST endpoint by tag can return 404 for an unpublished draft.
@@ -93,33 +100,23 @@ jobs:
 
       - name: Download the existing build artifacts
         run: |
+          version=${TAG#v}
+          windows="QuackSlicer_Windows_V${version}_x64"
           gh run download "$RUN_ID" --repo "$GITHUB_REPOSITORY" --dir artifacts \
-            -p 'QuackSlicer_Windows_V*' \
-            -p 'QuackSlicer_Mac_universal_*' \
-            -p 'QuackSlicer_Linux_ubuntu_*' \
-            -p 'QuackSlicer-Linux-flatpak_*' \
-            -p 'PDB' \
-            -p 'release-matrix'
+            -n "$windows" -n "${windows}_portable" -n release-matrix
 
-      - name: Assemble and verify the selected asset matrix
+      - name: Assemble and verify the Windows x64 assets
         run: |
           set -euo pipefail
+          version=${TAG#v}
+          windows="QuackSlicer_Windows_V${version}_x64"
+          installer="QuackSlicer_Windows_Installer_V${version}_x64.exe"
           mkdir upload
-          find artifacts -type f \( -name '*.exe' -o -name '*.exe.sha256' \) \
-            -path '*QuackSlicer_Windows_*' ! -path '*_portable*' -exec cp -v {} upload/ \;
-          find artifacts -type f \( -name 'QuackSlicer_Windows_*_portable.zip' -o -name '*.dmg' \
-            -o -name '*.AppImage' -o -name '*.flatpak' -o -name 'Debug_PDB_*.7z' \) -exec cp -v {} upload/ \;
-          # Older builds stored the portable application tree instead of the final ZIP.
-          for dir in artifacts/QuackSlicer_Windows_*_portable; do
-            [[ -d "$dir" ]] || continue
-            archive="$GITHUB_WORKSPACE/upload/$(basename "$dir").zip"
-            if [[ ! -f "$archive" ]]; then
-              (cd "$dir" && zip -qr "$archive" .)
-            fi
-          done
+          cp -v "artifacts/$windows/$installer" "artifacts/$windows/$installer.sha256" \
+            "artifacts/${windows}_portable/${windows}_portable.zip" upload/
           python3 scripts/validate_release_assets.py upload --tag "$TAG" \
             --version-file release-version.inc --matrix-file artifacts/release-matrix/release-matrix.json \
-            --head "$RELEASE_HEAD_SHA"
+            --head "$RELEASE_HEAD_SHA" --require-windows-x64
           (cd upload && sha256sum --check SHA256SUMS)
 
       - name: Upload and verify draft assets
@@ -147,7 +144,7 @@ jobs:
           gh api "$release" > release-assets.json
           python3 scripts/validate_release_assets.py upload --tag "$TAG" \
             --version-file release-version.inc --matrix-file artifacts/release-matrix/release-matrix.json \
-            --head "$RELEASE_HEAD_SHA" --remote-json release-assets.json
+            --head "$RELEASE_HEAD_SHA" --require-windows-x64 --remote-json release-assets.json
 
       - name: Publish verified release
         if: inputs.publish

@@ -541,6 +541,17 @@ jobs:
           .\build_win.bat -s --tests -i --arch ${{ inputs.arch }} --build-dir $env:BUILD_DIR --deps-dir $deps @flags
         shell: pwsh
 
+      - name: Validate bundled Quack profiles by slicing
+        if: runner.os == 'Windows' && inputs.arch == 'x64' && github.repository == 'Weisni/OrcaSlicer'
+        timeout-minutes: 60
+        shell: pwsh
+        # The validator reads the source JSON before packaging prunes it.
+        run: |
+          $appDir = Resolve-Path "$env:BUILD_DIR/OrcaSlicer"
+          $env:PATH = "$appDir;$env:PATH"
+          & "$env:BUILD_DIR/src/Release/OrcaSlicer_profile_validator.exe" -p "$env:GITHUB_WORKSPACE/resources/profiles" -s -l 2
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
       - name: Build system preset cache (Windows)
         if: runner.os == 'Windows'
         shell: cmd
@@ -651,7 +662,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "7-Zip failed with exit code $LASTEXITCODE." }
 
       - name: Pack PDB
-        if: runner.os == 'Windows' && inputs.arch != 'arm64' && !vars.SELF_HOSTED && (github.repository == 'OrcaSlicer/OrcaSlicer' || (github.event.inputs.platforms || vars.QUACK_RELEASE_PLATFORMS) == 'all')
+        if: runner.os == 'Windows' && inputs.arch != 'arm64' && !vars.SELF_HOSTED && github.repository == 'OrcaSlicer/OrcaSlicer'
         working-directory: ${{ github.workspace }}/${{ env.BUILD_DIR }}/src/Release
         shell: cmd
         run: '"C:/Program Files/7-Zip/7z.exe" a -m0=lzma2 -mx9 Debug_PDB_${{ env.ver }}_for_developers_only.7z  *.pdb'
@@ -678,14 +689,14 @@ jobs:
           if-no-files-found: error
 
       - name: Upload artifacts Win PDB
-        if: runner.os == 'Windows' && inputs.arch != 'arm64' && !vars.SELF_HOSTED && (github.repository == 'OrcaSlicer/OrcaSlicer' || (github.event.inputs.platforms || vars.QUACK_RELEASE_PLATFORMS) == 'all')
+        if: runner.os == 'Windows' && inputs.arch != 'arm64' && !vars.SELF_HOSTED && github.repository == 'OrcaSlicer/OrcaSlicer'
         uses: actions/upload-artifact@v7
         with:
           name: PDB
           path: ${{ github.workspace }}/build/src/Release/Debug_PDB_${{ env.ver }}_for_developers_only.7z
 
       - name: Upload OrcaSlicer_profile_validator Win
-        if: runner.os == 'Windows' && inputs.arch != 'arm64' && !vars.SELF_HOSTED
+        if: runner.os == 'Windows' && inputs.arch != 'arm64' && !vars.SELF_HOSTED && github.repository == 'OrcaSlicer/OrcaSlicer'
         uses: actions/upload-artifact@v7
         with:
           name: OrcaSlicer_profile_validator_Windows_${{ env.ver }}
@@ -723,7 +734,7 @@ jobs:
           content_type: application/x-msdownload
 
       - name: Build MSIX Store package Win
-        if: runner.os == 'Windows' && !vars.SELF_HOSTED && (github.repository == 'OrcaSlicer/OrcaSlicer' || (github.event.inputs.platforms || vars.QUACK_RELEASE_PLATFORMS) == 'all')
+        if: runner.os == 'Windows' && !vars.SELF_HOSTED && github.repository == 'OrcaSlicer/OrcaSlicer'
         working-directory: ${{ github.workspace }}
         shell: pwsh
         run: |
@@ -736,7 +747,7 @@ jobs:
             -PublisherDisplayName "${{ github.repository == 'OrcaSlicer/OrcaSlicer' && (vars.ORCA_MSIX_PUBLISHER_DISPLAY_NAME || 'OrcaSlicer') || (vars.QUACK_MSIX_PUBLISHER_DISPLAY_NAME || 'QuackSlicer') }}"
 
       - name: Upload artifacts Win MSIX
-        if: runner.os == 'Windows' && !vars.SELF_HOSTED && (github.repository == 'OrcaSlicer/OrcaSlicer' || (github.event.inputs.platforms || vars.QUACK_RELEASE_PLATFORMS) == 'all')
+        if: runner.os == 'Windows' && !vars.SELF_HOSTED && github.repository == 'OrcaSlicer/OrcaSlicer'
         uses: actions/upload-artifact@v7
         with:
           name: ${{ env.artifact_prefix }}_Windows_MSIX_${{ env.ver }}${{ env.ARCH_SUFFIX }}

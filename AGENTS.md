@@ -232,10 +232,11 @@ Nozzle-context changes must not silently pick a different roll/profile.
 - Keep software, GUI, external cloud/agent, installed HA and physical acceptance
   evidence separate. Source inspection/builds do not prove hardware safety,
   P2S compatibility, print quality or performance improvements.
-- Windows x64 is the default release build. Preserve all supported platform
-  lanes as opt-in and require the selected matrix and tests at the reviewed head.
-  If publication is authorized, reuse the matching main build and verify the
-  tag, embedded executable versions and every delivered asset/hash.
+- Hosted QuackSlicer releases are Windows x64 only. Dispatch one release build
+  on `main` and require its release, Windows build-script, HA, profile-slicing
+  and native unit checks. Keep targeted PR checks and cross-platform source
+  compatibility. If publication is authorized, reuse the matching main build
+  and verify the tag, embedded executable versions and every delivered asset/hash.
 - Update README, release notes and both ledgers with actual results/blockers.
   Never mark planned work or unperformed live/device tests as complete.
 

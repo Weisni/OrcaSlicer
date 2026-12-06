@@ -49,6 +49,37 @@ class ReleaseAssetsTests(unittest.TestCase):
             path.rename(path.with_name(path.name.replace('2.5.25-beta', '2.5.25')))
         module.validate(self.path, 'v2.5.25', '2.5.25', False)
 
+    def test_windows_publisher_rejects_a_successful_multi_platform_build(self):
+        import json
+        import subprocess
+        import sys
+        version_file = self.path / 'candidate-version.inc'
+        matrix_file = self.path / 'candidate-matrix.json'
+        upload = self.path / 'upload'
+        upload.mkdir()
+        for asset in self.path.iterdir():
+            if asset.is_file() and asset not in {version_file, matrix_file}:
+                asset.rename(upload / asset.name)
+        version_file.write_text('set(SoftFever_VERSION "2.5.25-beta")')
+        head = 'a' * 40
+        matrix_file.write_text(json.dumps({'head_sha': head, 'self_hosted': False, 'platforms': 'all'}))
+        command = [sys.executable, str(Path(__file__).with_name('validate_release_assets.py')),
+                   str(upload), '--tag', 'v2.5.25-beta', '--version-file', str(version_file),
+                   '--matrix-file', str(matrix_file), '--head', head, '--require-windows-x64']
+        rejected = subprocess.run(command, capture_output=True, text=True)
+        self.assertEqual(rejected.returncode, 1)
+        self.assertIn('Windows x64', rejected.stderr)
+        self.assertFalse((upload / 'SHA256SUMS').exists())
+
+        matrix_file.write_text(json.dumps({'head_sha': head, 'self_hosted': False, 'platforms': 'windows-x64'}))
+        for asset in upload.iterdir():
+            if not (asset.name.endswith('_x64.exe') or asset.name.endswith('_x64.exe.sha256') or
+                    asset.name.endswith('_x64_portable.zip')):
+                asset.unlink()
+        accepted = subprocess.run(command, capture_output=True, text=True)
+        self.assertEqual(accepted.returncode, 0, accepted.stderr)
+        self.assertEqual((upload / 'SHA256SUMS').read_text().count('\n'), 3)
+
     def test_windows_x64_release_requires_only_the_selected_windows_assets(self):
         version = '2.5.25-beta'
         installer = f'QuackSlicer_Windows_Installer_V{version}_x64.exe'
