@@ -15,6 +15,8 @@
 #include "HaFilamentProfileDialog.hpp"
 #include "HaMaterialSyncDialog.hpp"
 #include "libslic3r/HaProjectMaterialSync.hpp"
+#include "libslic3r/HaRainbowFilament.hpp"
+#include "libslic3r/RainbowFilamentPreview.hpp"
 #include "libslic3r/HaMaterialBinding.hpp"
 #include "libslic3r/PlateFilamentSlots.hpp"
 #include <wx/checkbox.h>
@@ -6578,7 +6580,8 @@ void Sidebar::configure_ha_material_demo()
     Layout();
 }
 
-bool Sidebar::sync_ha_material_demo(bool report_error, const std::string &selected_roll, int selected_index)
+bool Sidebar::sync_ha_material_demo(bool report_error, const std::string &selected_roll, int selected_index,
+                                   bool use_roll_preview)
 {
     if (p->plater->is_background_process_slicing()) {
         if (report_error) wxMessageBox("Wait for slicing to finish before synchronizing HA project materials.", "HA material demo", wxOK, this);
@@ -6904,22 +6907,35 @@ bool Sidebar::sync_ha_material_demo(bool report_error, const std::string &select
         }
         PresetBundle staged_bundle(*bundle);
         HaProjectMaterialSync::extend_project(staged_bundle,staged);
+        const auto previous_bindings = provider_mode ? HaMaterialBinding::read(bundle->project_config, original.presets.size())
+                                                     : std::vector<HaMaterialBinding::Binding>();
+        bool rainbow_changed = false;
         for (const auto &selection : selections) {
             const auto index = selection.project_index;
             staged_bundle.set_filament_preset(index, staged.presets[index]);
-            if (HaMaterialProvider::enabled()) {
+            if (provider_mode) {
                 const auto &source = reviewed.at(selection.source_index).assignment;
                 auto binding = HaMaterialBinding::Binding{source.spool_uuid, endpoint, "duck-poop-demo"};
+                const bool same_roll = index < previous_bindings.size() &&
+                    previous_bindings[index].spool_uuid == binding.spool_uuid &&
+                    previous_bindings[index].source == binding.source &&
+                    previous_bindings[index].printer_id == binding.printer_id;
+                if (!selection.profile_only) {
+                    auto &previews = staged_bundle.project_config.opt<ConfigOptionStrings>(rainbow_filament_config_key, true)->values;
+                    previews.resize(staged.presets.size());
+                    const auto preview = HaRainbowFilament::apply_roll(previews[index], source.rainbow_preview,
+                        source.spool_uuid, same_roll, use_roll_preview);
+                    rainbow_changed = rainbow_changed || previews[index] != preview;
+                    previews[index] = preview;
+                }
                 if (!selection.color_only) {
                     const auto *preset = HaMaterialProfile::stored_preset(staged_bundle.filaments, staged.presets[index]);
                     if (!preset) throw std::runtime_error("The selected filament profile is no longer installed");
                     binding.profile_context = source.profile_context_key;
                     binding.profile_name = preset->name;
                     binding.profile_sha256 = HaMaterialProfile::digest(HaMaterialProfile::capture(*preset));
-                } else if (selection.color_only) {
-                    const auto previous = HaMaterialBinding::read(bundle->project_config, original.presets.size());
-                    if (index < previous.size() && previous[index].spool_uuid == binding.spool_uuid) binding = previous[index];
-                }
+                } else if (same_roll)
+                    binding = previous_bindings[index];
                 HaMaterialBinding::set(staged_bundle.project_config, index,
                     binding, staged.presets.size());
             }
@@ -7050,6 +7066,8 @@ bool Sidebar::sync_ha_material_demo(bool report_error, const std::string &select
                 recalculate_flushing_volumes(flush_updates);
             p->plater->on_config_change(bundle->full_config());
             p->plater->update_filament_colors_in_full_config();
+            if (rainbow_changed)
+                p->plater->reload_print();
             obj_list()->update_filament_colors();
             update_dynamic_filament_list();
             for (auto *combo : p->combos_filament) combo->update();

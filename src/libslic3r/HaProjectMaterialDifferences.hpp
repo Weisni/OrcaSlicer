@@ -1,15 +1,19 @@
 #pragma once
 
 #include <cctype>
+#include <cstddef>
 #include <map>
+#include <string>
+#include <vector>
 
 #include "HaMaterialBinding.hpp"
 #include "HaMaterialSource.hpp"
 #include "HaProjectRollPublish.hpp"
+#include "RainbowFilamentPreview.hpp"
 
 namespace Slic3r::HaProjectMaterialDifferences {
 
-enum class Field { Profile, Color };
+enum class Field { Profile, Color, Rainbow };
 struct Difference {
     size_t source_index, project_index;
     Field field;
@@ -26,6 +30,15 @@ inline std::string canonical_color(std::string color)
     return color;
 }
 
+inline std::string canonical_rainbow(const std::string &value)
+{
+    auto palette = load_rainbow_filament_preview(value);
+    if (!palette) return {};
+    for (auto &color : palette->colors)
+        color = canonical_color(color);
+    return rainbow_filament_preview_json(*palette).dump();
+}
+
 inline bool unchanged_fallback(const HaProjectMaterialSync::Row &row, const std::string &preset)
 {
     if (preset != row.resolved_preset || preset == row.assignment.material_preset || row.assignment.material_type.empty())
@@ -40,7 +53,7 @@ inline bool unchanged_fallback(const HaProjectMaterialSync::Row &row, const std:
 // one roll, but they must agree on each field before that field can be sent.
 inline std::vector<Difference> compare(const HaProjectMaterialSync::Project &project,
     const std::vector<HaProjectMaterialSync::Row> &rows, const std::vector<HaMaterialBinding::Binding> &bindings,
-    const std::string &endpoint, const std::string &printer_id)
+    const std::string &endpoint, const std::string &printer_id, const std::vector<std::string> &project_rainbows = {})
 {
     if (project.presets.size() != project.colors.size())
         throw std::runtime_error("Project filament colors and presets do not match");
@@ -74,7 +87,28 @@ inline std::vector<Difference> compare(const HaProjectMaterialSync::Project &pro
     for (const auto &group : groups) {
         const auto &row = rows[group.source_index];
         const size_t first = group.project_indices.front();
+        const auto local_rainbow = [&](size_t index) {
+            return index < project_rainbows.size() ? detail::canonical_rainbow(project_rainbows[index]) : std::string();
+        };
+        const auto &remote = row.assignment.rainbow_preview;
+        const auto before_rainbow = remote ? detail::canonical_rainbow(*remote) : std::string();
+        const auto after_rainbow = local_rainbow(first);
+        bool has_rainbow = !before_rainbow.empty() || !after_rainbow.empty();
+        bool rainbow_conflict = false;
+        for (const auto index : group.project_indices) {
+            if (index == first) continue;
+            const auto other = local_rainbow(index);
+            has_rainbow |= !other.empty();
+            rainbow_conflict |= other != after_rainbow;
+        }
+        if (has_rainbow && (rainbow_conflict || !remote || before_rainbow != after_rainbow)) {
+            Difference difference{group.source_index, first, Field::Rainbow, before_rainbow, after_rainbow, {}};
+            if (rainbow_conflict)
+                difference.problem = "This roll has conflicting project rainbow configurations.";
+            result.push_back(std::move(difference));
+        }
         for (const auto field : {Field::Profile, Field::Color}) {
+            if (field == Field::Color && has_rainbow) continue;
             const auto &values = field == Field::Profile ? project.presets : project.colors;
             const auto &baseline = field == Field::Profile ? row.assignment.material_preset : row.assignment.color;
             Difference difference{group.source_index, first, field, baseline, values[first], {}};

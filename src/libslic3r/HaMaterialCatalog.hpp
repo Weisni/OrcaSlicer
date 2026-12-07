@@ -10,6 +10,7 @@ struct Roll {
 inline std::vector<Roll> available(const nlohmann::json &snapshot)
 {
     const auto slots = HaMaterialSource::parse_snapshot(snapshot, snapshot.at("printer_id"));
+    const bool rainbow_supported = HaRainbowFilament::supported(snapshot);
     std::vector<Roll> result;
     for (const auto &spool : snapshot.at("spools")) {
         const auto status = spool.at("status").get<std::string>();
@@ -24,7 +25,7 @@ inline std::vector<Roll> available(const nlohmann::json &snapshot)
             // Reuse mounted-roll validation without serializing the ledger or
             // constructing a synthetic snapshot for each inventory entry.
             result.push_back({HaMaterialSource::assignment_from_spool(
-                spool, "", snapshot.at("revision").get<int>()), remaining});
+                spool, "", snapshot.at("revision").get<int>(), rainbow_supported), remaining});
         }
     }
     const std::vector<std::string> order {"A1", "A2", "A3", "A4", "HT1", "EXT", ""};

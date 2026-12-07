@@ -1,6 +1,6 @@
 #include "FilamentPickerDialog.hpp"
 #include "ColorPickerDialog.hpp"
-#include "RainbowFilamentPreview.hpp"
+#include "libslic3r/RainbowFilamentPreview.hpp"
 #include "libslic3r/Color.hpp"
 #include <optional>
 #include <utility>

@@ -31,6 +31,7 @@
 #include <boost/algorithm/string.hpp>
 
 #include <wx/gdicmn.h>
+#include <wx/bitmap.h>
 #include <wx/colour.h>
 #include <wx/event.h>
 #include <wx/image.h>
@@ -73,7 +74,8 @@
 #include "HaMaterialProvider.hpp"
 #include "libslic3r/HaMaterialEditSlot.hpp"
 #include "ColorPickerDialog.hpp"
-#include "RainbowFilamentPreview.hpp"
+#include "libslic3r/HaRainbowFilament.hpp"
+#include "libslic3r/RainbowFilamentPreview.hpp"
 #include "wxExtensions.hpp"
 
 #include "DeviceCore/DevManager.h"
@@ -89,6 +91,19 @@
 
 namespace Slic3r {
 namespace GUI {
+
+static const wxBitmap *project_filament_picker_bitmap(size_t index, int size, const std::string &rainbow_settings)
+{
+    const auto label = std::to_string(index + 1);
+    if (const auto rainbow = load_rainbow_filament_preview(rainbow_settings))
+        if (const auto *bitmap = get_extruder_color_icon(rainbow->colors, true, label, size, size))
+            return bitmap;
+
+    const auto bitmaps = get_extruder_color_icons(true);
+    if (index < bitmaps.size() && bitmaps[index])
+        return bitmaps[index];
+    return get_extruder_color_icon("#F0F0F0FF", label, size, size);
+}
 
 static FilamentColorPickerValue filament_color_picker_value(const DynamicPrintConfig& config, std::size_t index)
 {
@@ -1043,7 +1058,7 @@ void PlaterPresetComboBox::OnSelect(wxCommandEvent &evt)
         // The UUID is the selection identity, even when names and colors match.
         const auto uuid = roll->second;
         evt.StopPropagation();
-        wxGetApp().sidebar().sync_ha_material_demo(true, uuid, m_filament_idx);
+        wxGetApp().sidebar().sync_ha_material_demo(true, uuid, m_filament_idx, true);
         update();
         return;
     }
@@ -1234,7 +1249,10 @@ void PlaterPresetComboBox::add_ha_rolls(const std::string &selected)
             const wxString label = (inventory ? wxString() : slot + " - ") + from_u8(roll_name) +
                 " | " + from_u8(a.material_type) + wxString::Format(" | %.1f g", row.remaining_mg / 1000.0) +
                 (inventory ? " | " + slot : wxString()) + " | " + from_u8(a.spool_uuid.substr(0, 8));
-            const auto icon = create_scaled_bitmap("filament_green", this, 24, false, a.color);
+            const auto rainbow = a.rainbow_preview ? load_rainbow_filament_preview(*a.rainbow_preview) : std::nullopt;
+            const auto *gradient = rainbow ?
+                get_extruder_color_icon(rainbow->colors, true, {}, FromDIP(18), FromDIP(14)) : nullptr;
+            const auto icon = gradient ? *gradient : create_scaled_bitmap("filament_green", this, 24, false, a.color);
             const int style = 0;
             const int index = inventory ? Append(label, icon, _L("Inventory"), nullptr, style) : Append(label, icon, style);
             {
@@ -1244,7 +1262,9 @@ void PlaterPresetComboBox::add_ha_rolls(const std::string &selected)
                     binding.printer_id == data.at("printer_id") && profile_name == selected)
                     validate_selection(true);
             }
-            SetItemTooltip(index, from_u8(a.manufacturer + " / " + a.product + "\n" + a.color + "\n" + a.spool_uuid + "\n") +
+            const auto color_description = rainbow ? _L("Rainbow filament preview") : from_u8(a.color);
+            SetItemTooltip(index, from_u8(a.manufacturer + " / " + a.product) + "\n" + color_description +
+                "\n" + from_u8(a.spool_uuid) + "\n" +
                 (preset ? from_u8(profile_name) : has_remote_profile ?
                     from_u8(profile_name) + "\n" + _L("Download and check compatibility when selected") :
                     _L("Choose a compatible filament profile when selected")));
@@ -1281,11 +1301,9 @@ void PlaterPresetComboBox::update()
     if (m_type == Preset::TYPE_FILAMENT)
     {
         // The slot can lie past the colour arrays: it still lists its presets, with a blank swatch.
-        std::vector<wxBitmap *> bitmaps = get_extruder_color_icons(true);
-        if (m_filament_idx < bitmaps.size())
-            clr_picker->SetBitmap(*bitmaps[m_filament_idx]);
-        else
-            clr_picker->SetBitmap(*get_extruder_color_icon("#F0F0F0FF", std::to_string(m_filament_idx + 1), lround(2 * m_em_unit), lround(2 * m_em_unit)));
+        if (const auto *bitmap = project_filament_picker_bitmap(
+                m_filament_idx, lround(2 * m_em_unit), rainbow_preview_settings().value_or(std::string())))
+            clr_picker->SetBitmap(*bitmap);
 #ifdef __WXOSX__
         clr_picker->SetLabel(clr_picker->GetLabel()); // Let setBezelStyle: be called
         clr_picker->Refresh();
@@ -1761,11 +1779,20 @@ std::optional<std::string> PlaterPresetComboBox::rainbow_preview_settings() cons
 void PlaterPresetComboBox::set_rainbow_preview_settings(const std::string& value)
 {
     const auto before = rainbow_preview_settings();
-    if (!before || *before == value)
+    if (!before)
+        return;
+    const auto *bindings = m_preset_bundle->project_config.option<ConfigOptionStrings>(HaMaterialBinding::config_key);
+    const bool bound = bindings && m_filament_idx < bindings->values.size() && !bindings->values[m_filament_idx].empty();
+    const auto edited = HaRainbowFilament::edit_in_project(*before, value, bound);
+    if (*before == edited)
         return;
     auto& settings = m_preset_bundle->project_config.opt<ConfigOptionStrings>(rainbow_filament_config_key, true)->values;
     settings.resize(m_preset_bundle->filament_presets.size());
-    settings[m_filament_idx] = value;
+    settings[m_filament_idx] = edited;
+    if (const auto *bitmap = project_filament_picker_bitmap(m_filament_idx, lround(2 * m_em_unit), edited)) {
+        clr_picker->SetBitmap(*bitmap);
+        clr_picker->Refresh();
+    }
     wxGetApp().plater()->update_project_dirty_from_presets();
     wxGetApp().plater()->reload_print();
 }

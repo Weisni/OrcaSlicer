@@ -58,6 +58,39 @@ static nlohmann::json snapshot()
         {"slots", {{{"id", "A1"}, {"spool_uuid", "1d1aa340-8c40-42a1-832f-87a6a7dcf94f"}, {"revision", 1}}}}};
 }
 
+TEST_CASE("HA rainbow metadata is optional for mounted and unmounted rolls", "[HaMaterialSource][RainbowFilament]")
+{
+    auto data = snapshot();
+    auto &spool = data["spools"][0];
+    spool["status"] = "active";
+    spool["remaining_mg"] = 100000;
+    const auto legacy = parse_snapshot(data, "duck-poop-demo");
+    REQUIRE(legacy.size() == 1);
+    CHECK(legacy[0].color == "#367AF5");
+    CHECK_FALSE(legacy[0].rainbow_preview);
+
+    const nlohmann::json preview = {{"colors", {"#123456", "#ABCDEF"}}, {"spacing", 5000.0}, {"grams", false}};
+    spool["rainbow_preview"] = preview;
+    CHECK_FALSE(parse_snapshot(data, "duck-poop-demo")[0].rainbow_preview);
+    data["capabilities"]["rainbow_filament_preview_v1"] = true;
+    CHECK(parse_snapshot(data, "duck-poop-demo")[0].rainbow_preview == preview.dump());
+
+    data["revision"] = 3;
+    data["slots"][0]["spool_uuid"] = nullptr;
+    const auto unmounted = Slic3r::HaMaterialCatalog::available(data);
+    REQUIRE(unmounted.size() == 1);
+    CHECK(unmounted[0].assignment.slot.empty());
+    CHECK(unmounted[0].assignment.rainbow_preview == preview.dump());
+
+    spool["rainbow_preview"] = {{"colors", {"#123456"}}, {"spacing", 5000.0}, {"grams", false}};
+    const auto invalid = Slic3r::HaMaterialCatalog::available(data);
+    REQUIRE(invalid.size() == 1);
+    CHECK(invalid[0].assignment.color == "#367AF5");
+    CHECK_FALSE(invalid[0].assignment.rainbow_preview);
+    spool["rainbow_preview"] = nullptr;
+    CHECK(Slic3r::HaMaterialCatalog::available(data)[0].assignment.rainbow_preview == std::string());
+}
+
 TEST_CASE("ASA plus roll resolution uses compatible ASA profiles at standard and high flow diameters", "[HaMaterialSource]")
 {
     for (const auto &nozzle : {std::string("0.4 standard"), std::string("0.8 high flow")}) {

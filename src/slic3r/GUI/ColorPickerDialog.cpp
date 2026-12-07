@@ -1,5 +1,5 @@
 #include "ColorPickerDialog.hpp"
-#include "RainbowFilamentPreview.hpp"
+#include "libslic3r/RainbowFilamentPreview.hpp"
 #include "Widgets/WebViewHostDialog.hpp"
 #include "Widgets/WebView.hpp"
 #include <wx/dialog.h>

@@ -12,6 +12,7 @@
 
 #include <cmath>
 #include <cstddef>
+#include <limits>
 #include "libslic3r/TriangleMesh.hpp"
 #include "libslic3r/PrintBase.hpp"
 #include "libslic3r/Model.hpp"
@@ -33,11 +34,27 @@
 // Not self-contained: its inline constructor uses PrintObject, PrintRegion, SlicingParameters and
 // Geometry, so it must follow the headers (pulled in via test_helpers.hpp) that define them.
 #include "libslic3r/Support/SupportParameters.hpp"
+#include "libslic3r/Support/TreeSupportCommon.hpp"
 #include "libslic3r/Config.hpp"
 #include "libslic3r/Print.hpp"
 
 using namespace Slic3r::Test;
 using namespace Slic3r;
+
+TEST_CASE("Organic branch slices stay within the printable support schedule", "[SupportMaterial][Regression]")
+{
+    using TreeSupport3D::OrganicSupportLayerSchedule;
+    const bool independent = GENERATE(false, true);
+    const double no_contact = std::numeric_limits<double>::quiet_NaN();
+    const OrganicSupportLayerSchedule schedule({0.2, 0.4, 0.6}, {no_contact, no_contact, 0.6}, 0.1, 0.2, 0, independent);
+    REQUIRE(schedule.size() == 3);
+
+    CHECK(schedule.clamp_slice_range(1, 7) == std::pair<int, int>{1, 3});
+    CHECK(schedule.clamp_slice_range(-2, 2) == std::pair<int, int>{0, 2});
+    CHECK(schedule.clamp_slice_range(3, 5) == std::pair<int, int>{3, 3});
+    CHECK(schedule.clamp_slice_range(2, 1) == std::pair<int, int>{2, 2});
+    CHECK(schedule.clamp_slice_range(-4, -1) == std::pair<int, int>{0, 0});
+}
 
 namespace {
 

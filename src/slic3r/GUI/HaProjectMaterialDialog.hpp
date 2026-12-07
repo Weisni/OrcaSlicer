@@ -5,6 +5,7 @@
 #include <functional>
 #include <cmath>
 #include <optional>
+#include <vector>
 #include <wx/bmpbuttn.h>
 #include <wx/choice.h>
 #include <wx/button.h>
@@ -22,6 +23,7 @@
 #include <wx/sizer.h>
 #include <wx/stattext.h>
 #include "libslic3r/HaProjectMaterialSync.hpp"
+#include "libslic3r/RainbowFilamentPreview.hpp"
 #include "GUI_Utils.hpp"
 
 namespace Slic3r::GUI {
@@ -42,6 +44,20 @@ public:
             const wxPoint center(GetClientSize().x / 2, GetClientSize().y / 2);
             const int radius = FromDIP(21);
             dc.SetPen(wxPen(wxColour(140, 140, 140), FromDIP(1)));
+            if (!m_palette.empty()) {
+                const int width = 2 * radius;
+                const int height = FromDIP(18);
+                const int x = center.x - radius, y = center.y - height / 2;
+                const int segments = int(m_palette.size()) - 1;
+                for (int i = 0; i < segments; ++i) {
+                    const int start = i * width / segments;
+                    const int end = (i + 1) * width / segments;
+                    dc.GradientFillLinear(wxRect(x + start, y, end - start, height), m_palette[i], m_palette[i + 1], wxEAST);
+                }
+                dc.SetBrush(*wxTRANSPARENT_BRUSH);
+                dc.DrawRectangle(x, y, width, height);
+                return;
+            }
             dc.SetBrush(m_color.IsOk() ? wxBrush(m_color) : *wxTRANSPARENT_BRUSH);
             dc.DrawCircle(center, radius);
             if (!m_color.IsOk()) {
@@ -63,15 +79,21 @@ public:
         });
     }
 
-    void set_color(const std::string &color)
+    void set_color(const std::string &color, const std::string &rainbow = {})
     {
         m_color = color.empty() ? wxColour() : wxColour(from_u8(color));
-        SetToolTip(m_color.IsOk() ? from_u8(color) : _L("No HA roll selected"));
+        m_palette.clear();
+        if (const auto preview = load_rainbow_filament_preview(rainbow))
+            for (const auto &stop : preview->colors)
+                m_palette.emplace_back(from_u8(stop));
+        SetToolTip(!m_palette.empty() ? _L("Rainbow filament preview") :
+            (m_color.IsOk() ? from_u8(color) : _L("No HA roll selected")));
         Refresh();
     }
 
 private:
     wxColour m_color;
+    std::vector<wxColour> m_palette;
 };
 
 // Show HA slots independently from project size. Transfers are explicit and reviewed.

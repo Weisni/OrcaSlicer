@@ -2042,6 +2042,8 @@ TEST_CASE("Organic tree supports place a support blocker at its own height above
     const std::vector<Vec2d> bed = { { 0., 0. }, { 200., 0. }, { 200., 200. }, { 0., 200. } };
     const BuildVolume build_volume{ bed, print.config().printable_height.value, {}, {} };
     TreeSupport3D::TreeModelVolumes volumes{ print_object, build_volume, scaled<coord_t>(1.), scaled<coord_t>(0.5), 0, {} };
+    CHECK_THROWS_AS(volumes.getCollision(0, -1, false), SlicingError);
+    CHECK_FALSE(volumes.get_collision_lower_bound_area(-1, 0).has_value());
 
     // The generator's raft layer count: the raft itself plus the gap layers up to the object.
     const size_t num_raft = TreeSupport3D::TreeSupportSettings(TreeSupport3D::TreeSupportMeshGroupSettings(print_object),

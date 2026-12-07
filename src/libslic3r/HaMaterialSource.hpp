@@ -1,8 +1,11 @@
 #pragma once
 
+#include "HaRainbowFilament.hpp"
+
 #include <algorithm>
 #include <ctime>
 #include <map>
+#include <optional>
 #include <set>
 #include <stdexcept>
 #include <string>
@@ -60,6 +63,7 @@ struct Assignment {
     nlohmann::json material_profile = nullptr;
     nlohmann::json material_profile_variants = nlohmann::json::object();
     std::string profile_context_key;
+    std::optional<std::string> rainbow_preview;
 };
 
 inline nlohmann::json variant_profile(const Assignment &assignment)
@@ -102,7 +106,7 @@ inline const Preset *resolve_preset(const PresetCollection &filaments,
 }
 
 inline Assignment assignment_from_spool(const nlohmann::json &spool,
-                                        const std::string &slot, int revision)
+                                        const std::string &slot, int revision, bool rainbow_supported = false)
 {
     Assignment assignment {slot, spool.at("uuid"), spool.at("manufacturer"), spool.at("product"),
         spool.at("material_type"), spool.at("color"), spool.at("material_preset"), revision};
@@ -137,6 +141,7 @@ inline Assignment assignment_from_spool(const nlohmann::json &spool,
         !std::all_of(assignment.color.begin() + 1, assignment.color.end(), [](unsigned char c) {
             return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F'); }))
         throw std::runtime_error("HA material color must be #RRGGBB");
+    assignment.rainbow_preview = HaRainbowFilament::read(spool, rainbow_supported);
     return assignment;
 }
 
@@ -156,6 +161,7 @@ inline std::vector<Assignment> parse_snapshot(const nlohmann::json &root, const 
             throw std::runtime_error("Duplicate or missing spool UUID");
     }
     const std::vector<std::string> order {"A1", "A2", "A3", "A4", "HT1", "EXT"};
+    const bool rainbow_supported = HaRainbowFilament::supported(root);
     std::set<std::string> seen_slots, seen_spools;
     std::vector<Assignment> result;
     for (const auto &slot : root.at("slots")) {
@@ -172,7 +178,7 @@ inline std::vector<Assignment> parse_snapshot(const nlohmann::json &root, const 
         const auto id = slot.at("spool_uuid").get<std::string>();
         if (!spools.count(id) || !seen_spools.insert(id).second)
             throw std::runtime_error("Missing spool identity or spool assigned twice");
-        result.push_back(assignment_from_spool(*spools.at(id), name, revision));
+        result.push_back(assignment_from_spool(*spools.at(id), name, revision, rainbow_supported));
     }
     std::sort(result.begin(), result.end(), [&order](const auto &a, const auto &b) {
         return std::find(order.begin(), order.end(), a.slot) < std::find(order.begin(), order.end(), b.slot);
