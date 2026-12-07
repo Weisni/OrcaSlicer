@@ -18,7 +18,7 @@
 #include "libslic3r/libslic3r.h"
 #include "LibVGCodeWrapper.hpp"
 #include "libslic3r/RainbowFilament.hpp"
-#include "slic3r/GUI/RainbowFilamentPreview.hpp"
+#include "libslic3r/RainbowFilamentPreview.hpp"
 #include "slic3r/GUI/3DScene.hpp"
 
 #include <limits>
@@ -265,7 +265,7 @@ GCodeInputData convert(const Slic3r::GCodeProcessorResult& result, const std::ve
     std::vector<RainbowSpool> rainbows(rainbow_settings.size());
     bool has_rainbow = false;
     for (size_t i = 0; i < rainbow_settings.size(); ++i) {
-        const auto settings = Slic3r::GUI::load_rainbow_filament_preview(rainbow_settings[i]);
+        const auto settings = Slic3r::load_rainbow_filament_preview(rainbow_settings[i]);
         if (!settings)
             continue;
         auto& spool = rainbows[i];
@@ -306,7 +306,8 @@ GCodeInputData convert(const Slic3r::GCodeProcessorResult& result, const std::ve
                 ++ layer_id;
             src_layer_id = curr.layer_id;
         }
-        if (starts_path(prev, curr, i == 1)) {
+        const bool path_start = starts_path(prev, curr, i == 1);
+        if (path_start) {
             // to allow libvgcode to properly detect the start/end of a path we need to add a 'phantom' vertex
             // equal to the current one with the exception of the position, which should match the previous move position,
             // and the times, which are set to zero
@@ -356,8 +357,13 @@ GCodeInputData convert(const Slic3r::GCodeProcessorResult& result, const std::ve
                 if (curr_type == EMoveType::Extrude) {
                     // The segment uses the middle color of the filament its move consumes.
                     const auto color = Slic3r::rainbow_filament_color(spool.colors, spool.spacing, spool.feed.consumed() - used / 2.);
-                    if (color)
-                        ret.preview_colors[ret.vertices.size() - 1] = {(*color)[0], (*color)[1], (*color)[2], 255};
+                    if (color) {
+                        const size_t end = ret.vertices.size() - 1;
+                        ret.preview_colors[end] = {(*color)[0], (*color)[1], (*color)[2], 255};
+                        // The renderer blends both endpoints. A new path has a synthetic start vertex.
+                        if (path_start)
+                            ret.preview_colors[end - 1] = ret.preview_colors[end];
+                    }
                 }
             }
         }

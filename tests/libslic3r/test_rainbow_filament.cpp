@@ -3,11 +3,38 @@
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include "libslic3r/Config.hpp"
 #include "libslic3r/RainbowFilament.hpp"
+#include "libslic3r/HaRainbowFilament.hpp"
 #include "libslic3r/PresetBundle.hpp"
 #include <string>
 #include <vector>
 
 using namespace Slic3r;
+
+TEST_CASE("HA roll changes preserve local rainbow settings and clear stale roll previews", "[RainbowFilament][HaMaterialSource]")
+{
+    const std::string id_a = "1d1aa340-8c40-42a1-832f-87a6a7dcf94f";
+    const std::string id_b = "1d1aa340-8c40-42a1-832f-87a6a7dcf940";
+    const std::string millimeters = R"({"colors":["#FF0000","#0000FF"],"grams":false,"spacing":5000.0})";
+    const std::string grams = R"({"colors":["#0000FF","#FF0000"],"grams":true,"spacing":2.5})";
+    const std::string assigned = HaRainbowFilament::apply_roll("", millimeters, id_a, false, false);
+    REQUIRE(load_rainbow_filament_preview(assigned));
+    CHECK(load_rainbow_filament_preview(assigned)->spacing == 5000.0);
+    CHECK(HaRainbowFilament::apply_roll(assigned, std::nullopt, id_a, true, false) == assigned);
+    CHECK(HaRainbowFilament::apply_roll(assigned, std::nullopt, id_b, false, false).empty());
+    CHECK(HaRainbowFilament::apply_roll(assigned, std::string(), id_a, true, false).empty());
+    CHECK(HaRainbowFilament::apply_roll(millimeters, std::string(), id_b, false, false) == millimeters);
+    CHECK(HaRainbowFilament::apply_roll(millimeters, grams, id_a, true, false) == millimeters);
+    const auto restored = load_rainbow_filament_preview(HaRainbowFilament::apply_roll(millimeters, grams, id_a, true, true));
+    REQUIRE(restored);
+    CHECK(restored->in_grams);
+    CHECK(restored->colors.front() == "#0000FF");
+    CHECK(HaRainbowFilament::edit_in_project(assigned, millimeters, true) == assigned);
+    const auto disabled = HaRainbowFilament::edit_in_project(assigned, "", true);
+    CHECK_FALSE(load_rainbow_filament_preview(disabled));
+    CHECK(HaRainbowFilament::apply_roll(disabled, millimeters, id_a, true, false) == disabled);
+    CHECK(HaRainbowFilament::apply_roll(disabled, millimeters, id_a, true, true) == assigned);
+    CHECK(HaRainbowFilament::apply_roll(disabled, std::nullopt, id_b, false, false).empty());
+}
 
 TEST_CASE("Rainbow filaments interpolate and repeat along the used filament", "[RainbowFilament]")
 {

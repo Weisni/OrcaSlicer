@@ -75,6 +75,38 @@ TEST_CASE("Virtual project bindings cannot publish generated colors to physical 
     CHECK(differences.front().after == "#ABCDEF");
 }
 
+TEST_CASE("HA comparison uses the active rainbow configuration as the roll color", "[HaProjectMaterialSync][RainbowFilament][Regression]")
+{
+    using namespace Slic3r::HaProjectMaterialDifferences;
+    const Project project{{"Special PLA"}, {"#ABCDEF"}};
+    auto rows = ha_project_rows();
+    const std::vector<Slic3r::HaMaterialBinding::Binding> bindings{{"roll-a", "endpoint", "printer"}};
+    auto &source = rows[0].assignment.rainbow_preview;
+    source = R"({"colors":["#FFEEDD","#223344"],"grams":false,"spacing":5000})";
+    const auto compare_palette = [&](const std::string &local) {
+        return compare(project, rows, bindings, "endpoint", "printer", {local});
+    };
+
+    CHECK(compare_palette(R"({"colors":["#ffeedd","#223344"],"grams":false,"spacing":5000.0,"ha_roll":"roll-a"})").empty());
+    for (const auto *local : {
+        R"({"colors":["#223344","#FFEEDD"],"grams":false,"spacing":5000})",
+        R"({"colors":["#FFEEDD","#223344"],"grams":false,"spacing":4000})",
+        R"({"colors":["#FFEEDD","#223344"],"grams":true,"spacing":5000})",
+        R"({"ha_disabled":true})"
+    }) {
+        const auto differences = compare_palette(local);
+        REQUIRE(differences.size() == 1);
+        CHECK(differences[0].field == Field::Rainbow);
+    }
+
+    source.reset();
+    CHECK(compare_palette("").at(0).field == Field::Color);
+    CHECK(compare_palette(R"({"colors":["#FFEEDD","#223344"],"grams":false,"spacing":5000})").at(0).field == Field::Rainbow);
+    source = "";
+    CHECK(compare_palette(R"({"colors":["#FFEEDD","#223344"],"grams":false,"spacing":5000})").at(0).field == Field::Rainbow);
+    CHECK(compare_palette("").at(0).field == Field::Color);
+}
+
 TEST_CASE("Appended physical HA materials move before mixed slots with all metadata", "[HaProjectMaterialSync][Regression]")
 {
     Slic3r::PresetBundle bundle;
@@ -95,6 +127,8 @@ TEST_CASE("Appended physical HA materials move before mixed slots with all metad
     config.option<Slic3r::ConfigOptionInts>("filament_nozzle_map")->values = {4, 3, 2, 1};
     config.option<Slic3r::ConfigOptionInts>("filament_volume_map")->values = {0, 1, 2, 3};
     config.option<Slic3r::ConfigOptionStrings>("ha_material_bindings")->values = {"roll-a", "roll-b", "", "roll-new"};
+    const std::string palette = R"({"colors":["#FFEEDD","#223344"],"grams":false,"spacing":5000})";
+    config.option<Slic3r::ConfigOptionStrings>(Slic3r::rainbow_filament_config_key)->values = {"", "", "", palette};
     bundle.ams_multi_color_filment = {{"a"}, {"b"}, {"mix"}, {"new"}};
     std::vector<double> matrix{0, 1, 2, 3, 10, 11, 12, 13, 20, 21, 22, 23, 30, 31, 32, 33};
     for (size_t i = 0; i < 16; ++i) matrix.push_back(matrix[i] + 100);
@@ -110,6 +144,7 @@ TEST_CASE("Appended physical HA materials move before mixed slots with all metad
     CHECK(config.option<Slic3r::ConfigOptionStrings>("filament_colour_type")->values == std::vector<std::string>{"1", "1", "1", "0"});
     CHECK(config.option<Slic3r::ConfigOptionStrings>("filament_multi_colour")->values[3] == "#79879E;#112233");
     CHECK(config.option<Slic3r::ConfigOptionStrings>("ha_material_bindings")->values == std::vector<std::string>{"roll-a", "roll-b", "roll-new", ""});
+    CHECK(config.option<Slic3r::ConfigOptionStrings>(Slic3r::rainbow_filament_config_key)->values == std::vector<std::string>{"", "", palette, ""});
     CHECK(config.option<Slic3r::ConfigOptionBools>("filament_is_mixed")->values == std::vector<unsigned char>{false, false, false, true});
     CHECK(config.option<Slic3r::ConfigOptionStrings>("filament_mixed_components")->values[3] == "1,3");
     CHECK(config.option<Slic3r::ConfigOptionStrings>("filament_mixed_sublayer_ratios")->values[3] == "0.25,0.75");

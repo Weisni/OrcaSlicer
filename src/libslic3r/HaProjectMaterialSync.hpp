@@ -16,6 +16,7 @@
 #include "HaMaterialSource.hpp"
 #include "HaInventorySelection.hpp"
 #include "PresetBundle.hpp"
+#include "RainbowFilamentPreview.hpp"
 #include "TriangleSelector.hpp"
 
 namespace Slic3r::HaProjectMaterialSync {
@@ -136,13 +137,13 @@ inline std::map<int, int> normalize_slot_order(PresetBundle &bundle)
     for (const auto *key : {"filament_is_mixed", "filament_mixed_gradient", "filament_mixed_gradient_per_part"})
         config.option<ConfigOptionBools>(key, true)->values.resize(count, false);
     for (const auto *key : {"filament_mixed_components", "filament_mixed_sublayer_ratios", "filament_mixed_gradient_range",
-                            "filament_mixed_gradient_curve", "ha_material_bindings"})
+                            "filament_mixed_gradient_curve", "ha_material_bindings", rainbow_filament_config_key})
         config.option<ConfigOptionStrings>(key, true)->values.resize(count);
     for (const auto *key : {"filament_is_mixed", "filament_mixed_components", "filament_mixed_sublayer_ratios",
                             "filament_mixed_gradient", "filament_mixed_gradient_range", "filament_mixed_gradient_curve",
                             "filament_mixed_gradient_per_part", "filament_colour", "filament_multi_colour",
                             "filament_colour_type", "filament_map", "filament_nozzle_map", "filament_volume_map",
-                            "ha_material_bindings"}) {
+                            "ha_material_bindings", rainbow_filament_config_key}) {
         auto *option = dynamic_cast<ConfigOptionVectorBase *>(config.option(key));
         if (!option || option->size() != count)
             throw std::runtime_error("Project filament metadata does not match its material slots");
@@ -244,6 +245,7 @@ inline Project stage(const Project &project, const std::vector<Row> &reviewed,
         const auto &b = current->assignment;
         if (a.revision != b.revision || a.material_type != b.material_type || a.color != b.color ||
             a.material_preset != b.material_preset || a.manufacturer != b.manufacturer || a.product != b.product ||
+            (!selection.profile_only && a.rainbow_preview != b.rainbow_preview) ||
             row.resolved_preset != current->resolved_preset || row.resolved_config != current->resolved_config)
             throw std::runtime_error("HA material or compatible preset changed during review; reopen synchronization");
         if (!selection.color_only) {

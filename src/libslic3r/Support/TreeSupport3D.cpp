@@ -4049,10 +4049,15 @@ void organic_draw_branches(
                             layer_end = std::max(
                                 layer_end,
                                 LayerIndex(layer_schedule.first_layer_with_slice_z_above(zspan.second)));
-                        layer_end = std::min(layer_end, LayerIndex(layer_schedule.size()));
                     }
+
+                    // A branch cap can extend beyond the final printable support layer.
+                    const auto [slice_begin, slice_end] = layer_schedule.clamp_slice_range(layer_begin, layer_end);
+                    if (slice_begin == slice_end)
+                        continue;
+                    layer_begin = slice_begin;
                     slice_z.clear();
-                    for (LayerIndex layer_idx = layer_begin; layer_idx < layer_end; ++ layer_idx) {
+                    for (LayerIndex layer_idx = layer_begin; layer_idx < slice_end; ++ layer_idx) {
                         slice_z.emplace_back(float(layer_schedule.slice_z(layer_idx)));
                     }
 

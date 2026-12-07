@@ -14,6 +14,8 @@
 
 #include "../BuildVolume.hpp"
 #include "../ClipperUtils.hpp"
+#include "../Exception.hpp"
+#include "../I18N.hpp"
 #include "../Layer.hpp"
 #include "../Point.hpp"
 #include "../Print.hpp"
@@ -345,6 +347,8 @@ void TreeModelVolumes::precalculate(const PrintObject& print_object, const coord
 
 const Polygons& TreeModelVolumes::getCollision(const coord_t orig_radius, LayerIndex layer_idx, bool min_xy_dist) const
 {
+    if (layer_idx < 0)
+        throw SlicingError(_u8L("Organic support requested a collision layer below the build plate."));
     const coord_t radius = this->ceilRadius(orig_radius, min_xy_dist);
     if (std::optional<std::reference_wrapper<const Polygons>> result = m_collision_cache.getArea({ radius, layer_idx }); result)
         return (*result).get();

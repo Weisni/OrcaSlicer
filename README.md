@@ -74,7 +74,37 @@ separate maintainers and release channels.
 
 ## Development progress and open tasks
 
-### QuackSlicer 2.5.30: rainbow filament preview
+### QuackSlicer 2.5.31
+
+See the [2.5.31 release notes](docs/releases/2.5.31.md).
+
+#### Organic support crash in the 45-degree tail test
+
+- [x] Bound organic branch slicing to the available printable support layers.
+  Reject negative collision-layer indices before looking up or creating cache data.
+- [x] Pass 36 support tests and slice plate 4 at 45 degrees, at its original
+  orientation, and at 45 degrees again with the packaged Windows test binary.
+- [ ] Confirm the original rotate, reslice, and rotate-back sequence in the Windows GUI.
+
+#### Rainbow filament and Home Assistant
+
+- [x] Correct the base-color streaks at extrusion path starts and expose the
+  configured rainbow palette in the filament legend.
+- [x] Read optional Home Assistant rainbow metadata by physical roll UUID.
+  Keep legacy solid colors and project-local edits when the server does not
+  supply the preview. Selecting the HA roll again explicitly reuses its palette.
+- [x] Verify 56 focused native tests, read a real sync response from the local
+  HA component, and open the sample 3MF with the isolated Windows test package.
+- [x] Compare active rainbow palettes by color order, spacing and unit in the
+  HA synchronization dialog, with the original comparison for solid rolls.
+- [x] Use the active palette for the HA roll dropdown icon and project filament
+  button, with the existing solid icon for single colors.
+- [x] Confirm the Home Assistant rainbow roll icon in the Windows GUI.
+- [ ] Check the corrected toolpath preview in the Windows GUI and design a
+  schematic indicator for rolls with no measured palette or interval.
+- [ ] Compare the preview with a printed sample from a rainbow spool.
+
+### QuackSlicer 2.5.30 (rainbow filament preview)
 
 See the [2.5.30 release notes](docs/releases/2.5.30.md).
 
@@ -86,7 +116,6 @@ See the [2.5.30 release notes](docs/releases/2.5.30.md).
   starting color.
 - [x] Verify saving, reopening, and reslicing a sample project in the isolated
   Windows test build.
-- [ ] Compare the preview with a printed sample from a rainbow spool.
 
 ### QuackSlicer 2.5.29: manual nozzle flow in connected projects
 

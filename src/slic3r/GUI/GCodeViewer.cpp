@@ -9,7 +9,7 @@
 #include "libslic3r/Utils.hpp"
 #include "libslic3r/LocalesUtils.hpp"
 #include "libslic3r/PresetBundle.hpp"
-#include "RainbowFilamentPreview.hpp"
+#include "libslic3r/RainbowFilamentPreview.hpp"
 #include "libslic3r/IMEXHelpers.hpp"
 #include "libslic3r/IMEXZones.hpp"
 //BBS: add convex hull logic for toolpath check
@@ -137,6 +137,27 @@ static void add_swatch(ImDrawList* draw_list, const ImVec2& min, const ImVec2& m
                                          (i + j) % 2 == 0 ? IM_COL32_WHITE : IM_COL32(217, 217, 217, 255));
     }
     draw_list->AddRectFilled(min, max, ImGuiWrapper::to_ImU32(color));
+}
+
+static bool add_rainbow_swatch(ImDrawList* draw_list, const ImVec2& min, const ImVec2& max, const std::string& settings)
+{
+    const auto preview = load_rainbow_filament_preview(settings);
+    if (!preview)
+        return false;
+
+    const auto palette = libvgcode::convert_filament_colors(preview->colors);
+    const float step = (max.x - min.x) / static_cast<float>(palette.size() - 1);
+    for (size_t i = 1; i < palette.size(); ++i) {
+        const auto left = ImGuiWrapper::to_ImU32(libvgcode::convert(palette[i - 1]));
+        const auto right = ImGuiWrapper::to_ImU32(libvgcode::convert(palette[i]));
+        const float x0 = min.x + step * static_cast<float>(i - 1);
+        const float x1 = i + 1 == palette.size() ? max.x : min.x + step * static_cast<float>(i);
+        draw_list->AddRectFilledMultiColor({x0, min.y}, {x1, max.y}, left, right, right, left);
+    }
+
+    if (ImGui::IsWindowHovered() && ImGui::IsMouseHoveringRect(min, max))
+        ImGui::SetTooltip("%s", _u8L("Rainbow filament palette. The actual starting color depends on the filament already loaded.").c_str());
+    return true;
 }
 
 static std::string get_view_type_string(libvgcode::EViewType view_type)
@@ -4151,14 +4172,19 @@ void GCodeViewer::render_legend(float &legend_height, int canvas_width, int canv
         bool checkbox = true,
         float checkbox_pos = 0.f, // ORCA use calculated value for eye icon. Aligned to "Display" header or end of combo box
         bool visible = true,
-        std::function<void()> callback = nullptr)
+        std::function<void()> callback = nullptr,
+        std::optional<size_t> filament_id = std::nullopt)
     {
         // render icon
         ImVec2 pos = ImVec2(ImGui::GetCursorScreenPos().x + window_padding * 3, ImGui::GetCursorScreenPos().y);
         switch (type) {
         default:
         case EItemType::Rect: {
-            add_swatch(draw_list, { pos.x + 1.0f * m_scale, pos.y + 3.0f * m_scale }, { pos.x + icon_size - 1.0f * m_scale, pos.y + icon_size + 1.0f * m_scale }, color);
+            const ImVec2 min{pos.x + 1.0f * m_scale, pos.y + 3.0f * m_scale};
+            const ImVec2 max{pos.x + icon_size - 1.0f * m_scale, pos.y + icon_size + 1.0f * m_scale};
+            if (!filament_id || *filament_id >= m_last_rainbow_settings.size() ||
+                !add_rainbow_swatch(draw_list, min, max, m_last_rainbow_settings[*filament_id]))
+                add_swatch(draw_list, min, max, color);
             break;
         }
         case EItemType::Circle: {
@@ -4950,7 +4976,9 @@ void GCodeViewer::render_legend(float &legend_height, int canvas_width, int canv
         for (uint8_t extruder_id : used_extruders_ids) {
             const std::string weight_text = format_compact_weight(model_used_filaments_g[i], imperial_units);
             ::sprintf(buf, imperial_units ? "%.2f in    %s" : "%.2f m    %s", model_used_filaments_m[i], weight_text.c_str());
-            append_item(EItemType::Rect, shown_filament_color(libvgcode::convert(m_viewer.get_tool_colors()[extruder_id])), { { _u8L("Extruder") + " " + std::to_string(extruder_id + 1), offsets[0]}, {buf, offsets[1]} });
+            append_item(EItemType::Rect, shown_filament_color(libvgcode::convert(m_viewer.get_tool_colors()[extruder_id])),
+                {{_u8L("Extruder") + " " + std::to_string(extruder_id + 1), offsets[0]}, {buf, offsets[1]}},
+                true, 0.f, true, nullptr, extruder_id);
             // append_item(EItemType::Rect, libvgcode::convert(m_viewer.get_tool_colors()[extruder_id]), _u8L("Extruder") + " " + std::to_string(extruder_id + 1),
             // true, "", 0.0f, 0.0f, offsets, used_filaments_m[extruder_id], used_filaments_g[extruder_id]);
             i++;
@@ -5046,7 +5074,8 @@ void GCodeViewer::render_legend(float &legend_height, int canvas_width, int canv
                 }
 
                 float checkbox_pos = std::max(predictable_icon_pos, color_print_offsets[_u8L("Display")]); // ORCA prefer predictable_icon_pos when header not reacing end
-                append_item(EItemType::Rect, shown_filament_color(libvgcode::convert(tool_colors[extruder_idx])), columns_offsets, false, checkbox_pos/*ORCA*/, true, []() {});
+                append_item(EItemType::Rect, shown_filament_color(libvgcode::convert(tool_colors[extruder_idx])),
+                    columns_offsets, false, checkbox_pos, true, []() {}, extruder_idx);
             }
             i++;
         }

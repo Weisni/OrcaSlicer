@@ -7,7 +7,7 @@
 #include <vector>
 #include <nlohmann/json.hpp>
 
-namespace Slic3r::GUI {
+namespace Slic3r {
 
 inline constexpr char rainbow_filament_config_key[] = "quack_rainbow_filament_preview";
 
@@ -60,4 +60,4 @@ inline std::optional<RainbowFilamentPreview> load_rainbow_filament_preview(const
     return parse_rainbow_filament_preview(nlohmann::json::parse(data, nullptr, false));
 }
 
-} // namespace Slic3r::GUI
+} // namespace Slic3r

@@ -932,6 +932,13 @@ public:
     size_t size() const { return m_layers.size(); }
     const OrganicSupportLayerHeight& operator[](size_t idx) const { return m_layers[idx]; }
 
+    std::pair<LayerIndex, LayerIndex> clamp_slice_range(LayerIndex first, LayerIndex past_last) const
+    {
+        const auto layer_count = LayerIndex(m_layers.size());
+        first = std::clamp(first, LayerIndex(0), layer_count);
+        return {first, std::clamp(past_last, first, layer_count)};
+    }
+
     size_t output_layer_for_internal(size_t internal_idx) const
     {
         assert(internal_idx < m_internal_to_output.size());
