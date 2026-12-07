@@ -3155,6 +3155,10 @@ void PrintConfigDef::init_fff_params()
     def = this->add("ha_material_bindings", coStrings);
     def->set_default_value(new ConfigOptionStrings{});
 
+    // Rainbow previews belong to the project. They are never used as device colors.
+    def = this->add("quack_rainbow_filament_preview", coStrings);
+    def->set_default_value(new ConfigOptionStrings{});
+
     def = this->add("filament_multi_colour", coStrings);
     def->set_default_value(new ConfigOptionStrings{""});
 

@@ -5,6 +5,7 @@
 #include <cstddef>
 #include "libslic3r/Config.hpp"
 #include <functional>
+#include <optional>
 #include <string>
 #include <wx/colour.h>
 #include <vector>
@@ -216,7 +217,9 @@ public:
     void set_sync_badge(bool show);
 
     FilamentColor get_cur_color_info();
-    void show_default_color_picker();
+    bool show_default_color_picker();
+    std::optional<std::string> rainbow_preview_settings() const;
+    void set_rainbow_preview_settings(const std::string& value);
     void sync_colour_config(const std::vector<std::string> &clrs, bool is_gradient);
     void sys_color_changed() override;
 

@@ -74,6 +74,20 @@ separate maintainers and release channels.
 
 ## Development progress and open tasks
 
+### QuackSlicer 2.5.30: rainbow filament preview
+
+See the [2.5.30 release notes](docs/releases/2.5.30.md).
+
+- [x] Add an optional repeating gradient to the project filament color picker.
+  Choose two to seven colors and enter the filament between them in millimeters
+  or grams.
+- [x] Use the sliced extrusion order to show the gradient in the Filament view.
+  The loaded section of the spool and firmware-only feed can shift the actual
+  starting color.
+- [x] Verify saving, reopening, and reslicing a sample project in the isolated
+  Windows test build.
+- [ ] Compare the preview with a printed sample from a rainbow spool.
+
 ### QuackSlicer 2.5.29: manual nozzle flow in connected projects
 
 See the [2.5.29 release notes](docs/releases/2.5.29.md).

@@ -31,6 +31,8 @@ struct GCodeInputData
     // Palette for color print colors
     //
     PaletteWithAlpha color_print_colors;
+    // Optional per-segment preview colors. Alpha zero leaves the view's palette in use.
+    PaletteWithAlpha preview_colors;
 };
 
 } // namespace libvgcode

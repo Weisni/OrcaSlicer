@@ -27,12 +27,14 @@ class FilamentPickerDialog : public DPIDialog
 {
 public:
     FilamentPickerDialog(wxWindow *parent, const wxString &fila_id, const FilamentColor &fila_color, const std::string &fila_type,
-                         std::optional<FilamentColorPickerValue> ordered_color = std::nullopt);
+                         std::optional<FilamentColorPickerValue> ordered_color = std::nullopt,
+                         std::optional<std::string> rainbow_preview = std::nullopt);
     virtual ~FilamentPickerDialog();
 
     // Public interface methods
     bool HasSelectionChanged() const { return m_selection_changed; }
     const std::optional<ColorSelection>& GetCustomColorSelection() const { return m_custom_selection; }
+    const std::optional<std::string>& GetRainbowPreviewChange() const { return m_rainbow_change; }
     bool IsDataLoaded() const { return m_is_data_loaded; }
     wxColour GetSelectedColour() const;
     const FilamentColor& GetSelectedFilamentColor() const { return m_cur_filament_color; }
@@ -103,6 +105,8 @@ private:
     FilamentColor m_cur_filament_color;
     std::optional<FilamentColorPickerValue> m_ordered_color;
     std::optional<ColorSelection> m_custom_selection;
+    std::optional<std::string> m_rainbow_preview;
+    std::optional<std::string> m_rainbow_change;
     bool m_selection_changed = false;
 
     // Shaped window members

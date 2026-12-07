@@ -9,6 +9,7 @@
 #include "libslic3r/Utils.hpp"
 #include "libslic3r/LocalesUtils.hpp"
 #include "libslic3r/PresetBundle.hpp"
+#include "RainbowFilamentPreview.hpp"
 #include "libslic3r/IMEXHelpers.hpp"
 #include "libslic3r/IMEXZones.hpp"
 //BBS: add convex hull logic for toolpath check
@@ -1393,7 +1394,20 @@ void GCodeViewer::load_as_gcode(const GCodeProcessorResult& gcode_result, const 
     // designed/raw view state (the back-transform is applied in convert), so the
     // same result is converted again only when that view has been toggled.
     const bool same_belt_view = !m_belt_view_enabled || m_last_belt_show_designed == m_belt_show_designed;
-    if (m_last_result_id == gcode_result.id && wxGetApp().is_editor() && same_belt_view) {
+    std::vector<std::string> rainbow_settings;
+    if (!only_gcode && wxGetApp().is_editor()) {
+        const auto& bundle = *wxGetApp().preset_bundle;
+        if (const auto* option = bundle.project_config.option<ConfigOptionStrings>(rainbow_filament_config_key)) {
+            rainbow_settings = option->values;
+            rainbow_settings.resize(bundle.filament_presets.size());
+            for (size_t i = 0; i < rainbow_settings.size(); ++i)
+                if (bundle.is_mixed_filament(i))
+                    rainbow_settings[i].clear();
+            if (std::all_of(rainbow_settings.begin(), rainbow_settings.end(), [](const auto& value) { return value.empty(); }))
+                rainbow_settings.clear();
+        }
+    }
+    if (m_last_result_id == gcode_result.id && wxGetApp().is_editor() && same_belt_view && m_last_rainbow_settings == rainbow_settings) {
         //BBS: add logs
         BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << boost::format(": the same id %1%, return directly, result %2% ") % m_last_result_id % (&gcode_result);
 
@@ -1534,7 +1548,8 @@ void GCodeViewer::load_as_gcode(const GCodeProcessorResult& gcode_result, const 
                 mass.transform(belt_inv);
     }
     libvgcode::GCodeInputData data = libvgcode::convert(gcode_result, str_tool_colors, str_color_print_colors, m_viewer,
-        apply_belt ? &belt_inv : nullptr);
+        apply_belt ? &belt_inv : nullptr, rainbow_settings);
+    m_last_rainbow_settings = std::move(rainbow_settings);
     // ORCA Tilt the marker to the layer normal of the designed belt view
     Vec3d nozzle_axis = Vec3d::UnitZ();
     if (apply_belt)
@@ -1933,6 +1948,7 @@ void GCodeViewer::reset()
     //BBS: should also reset the result id
     BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << boost::format(": current result id %1% ")%m_last_result_id;
     m_last_result_id = -1;
+    m_last_rainbow_settings.clear();
     m_belt_layer_zs.clear();
     //BBS: add only gcode mode
     m_only_gcode_in_preview = false;

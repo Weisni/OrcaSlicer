@@ -984,6 +984,7 @@ void ViewerImpl::reset()
     // should go back, not sit reserved until the next load
     std::vector<PathVertex>().swap(m_vertices);
     std::vector<ColorWithAlpha>().swap(m_vertices_colors);
+    PaletteWithAlpha().swap(m_preview_colors);
     m_has_translucent_colors = false;
     m_enabled_translucent_segments_count = 0;
     m_extrusions_box = { Vec3{ 0.0f, 0.0f, 0.0f }, Vec3{ 0.0f, 0.0f, 0.0f } };
@@ -1131,6 +1132,7 @@ void ViewerImpl::load(GCodeInputData&& gcode_data)
     m_vertices = std::move(gcode_data.vertices);
     m_tool_colors = std::move(gcode_data.tools_colors);
     m_color_print_colors = std::move(gcode_data.color_print_colors);
+    m_preview_colors = std::move(gcode_data.preview_colors);
     m_vertices_colors.resize(m_vertices.size());
 
     m_settings.spiral_vase_mode = gcode_data.spiral_vase_mode;
@@ -1479,7 +1481,7 @@ void ViewerImpl::update_colors()
     const bool had_translucent_colors = m_has_translucent_colors;
     m_has_translucent_colors = false;
     for (size_t i = 0; i < m_vertices.size(); ++i) {
-        const Color color = get_vertex_color(m_vertices[i]);
+        const Color color = get_vertex_color(m_vertices[i], i);
         const uint8_t alpha = get_vertex_alpha(m_vertices[i]);
         m_vertices_colors[i] = { color[0], color[1], color[2], alpha };
         m_has_translucent_colors |= alpha < 255;
@@ -1731,13 +1733,20 @@ float ViewerImpl::get_estimated_time_at(size_t id) const
     return time;
 }
 
-Color ViewerImpl::get_vertex_color(const PathVertex& v) const
+Color ViewerImpl::get_vertex_color(const PathVertex& v, size_t index) const
 {
     if (v.type == EMoveType::Noop)
         return DUMMY_COLOR;
 
     if ((v.is_wipe() && (m_settings.view_type != EViewType::Speed && m_settings.view_type != EViewType::ActualSpeed && m_settings.view_type != EViewType::Acceleration && m_settings.view_type != EViewType::Jerk)) || v.is_option())
         return get_option_color(move_type_to_option(v.type));
+
+    if (v.is_extrusion() && index < m_preview_colors.size() && m_preview_colors[index][3] != 0 &&
+        (m_settings.view_type == EViewType::Tool || m_settings.view_type == EViewType::Summary ||
+        m_settings.view_type == EViewType::ColorPrint)) {
+        const auto& color = m_preview_colors[index];
+        return { color[0], color[1], color[2] };
+    }
 
     switch (m_settings.view_type)
     {
@@ -1956,6 +1965,7 @@ size_t ViewerImpl::get_used_cpu_memory() const
     ret += sizeof(m_options_colors);
     ret += STDVEC_MEMSIZE(m_vertices, PathVertex);
     ret += STDVEC_MEMSIZE(m_vertices_colors, ColorWithAlpha);
+    ret += STDVEC_MEMSIZE(m_preview_colors, ColorWithAlpha);
     for (const std::vector<float>& times : m_layer_start_times)
         ret += STDVEC_MEMSIZE(times, float);
     ret += STDVEC_MEMSIZE(m_layer_first_vertex, uint32_t);

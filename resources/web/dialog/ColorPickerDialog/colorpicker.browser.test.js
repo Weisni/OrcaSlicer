@@ -39,6 +39,48 @@ function init(ready, gradient = false, alpha = false) {
 }
 async function count(page, command) { return page.evaluate(value => messages.filter(message => message.command === value).length, command); }
 
+test("Rainbow preview opts in and sends ordered colors with a positive filament amount", options, async t => {
+  const {page, ready, send} = await open(t);
+  const payload = init(ready, true, false);
+  payload.options.allow_rainbow = true;
+  payload.options.max_gradient_colors = 7;
+  assert.equal(await send(payload), true);
+  assert.equal(await page.locator("#rainbowSpacing").isVisible(), false);
+  await page.locator("#rainbowEnabled").check();
+  const sectionsDoNotOverlap = await page.evaluate(() => {
+    const rainbow = document.querySelector(".rainbow-hint").getBoundingClientRect();
+    const favorites = document.querySelector(".bottom-container").getBoundingClientRect();
+    return rainbow.bottom <= favorites.top;
+  });
+  assert.equal(sectionsDoNotOverlap, true, "the rainbow fields and their hint leave room for favorites");
+  await page.locator("#gradientAdd").click();
+  await page.locator("#rainbowSpacing").fill("0");
+  assert.equal(await page.locator("#confirmBtn").isDisabled(), true);
+  await page.locator("#rainbowSpacing").fill("2.5");
+  await page.locator("#rainbowUnit").selectOption("g");
+  const selection = await page.evaluate(() => ColorPickerDialog.exportSelection());
+  assert.equal(selection.type, "gradient");
+  assert.equal(selection.colors.length, 3);
+  await page.locator("#confirmBtn").click();
+  const result = await page.evaluate(() => messages.findLast(({command}) => command === "confirm"));
+  assert.deepEqual(result.selection, selection);
+  assert.deepEqual(result.rainbow, {spacing: 2.5, grams: true});
+});
+
+test("Only a project caller can edit saved rainbow preview settings", options, async t => {
+  const {page, ready, send} = await open(t);
+  const palette = {type: "gradient", colors: ["#FF0000", "#00FF00"]};
+  const rainbow = {spacing: 600, grams: false, colors: palette.colors};
+  const settings = {...init(ready, true, false), selection: palette, rainbow};
+  settings.options.allow_rainbow = true;
+  assert.equal(await send(settings), true);
+  assert.equal(await page.locator("#rainbowEnabled").isChecked(), true);
+  assert.equal(await page.locator("#rainbowSpacing").inputValue(), "600");
+  await page.locator("#rainbowEnabled").uncheck();
+  await page.locator("#confirmBtn").click();
+  assert.equal(await page.evaluate(() => messages.findLast(({command}) => command === "confirm").rainbow), null);
+});
+
 for (const gradient of [false, true]) for (const alpha of [false, true]) {
   test(`Native capabilities gate gradient=${gradient} and alpha=${alpha}`, options, async t => {
     const {page, ready, send} = await open(t);
@@ -48,6 +90,7 @@ for (const gradient of [false, true]) for (const alpha of [false, true]) {
     assert.equal(await send(init(ready, gradient, alpha)), true);
     assert.equal(await page.locator("#modeControls").isVisible(), gradient);
     assert.equal(await page.locator("#alphaControls").isVisible(), alpha);
+    assert.equal(await page.locator("#rainbowControls").isVisible(), false);
     assert.equal(await page.locator("#userColors button:not(.empty)").count(), gradient ? 2 : 1);
     await page.locator("#userColors button:not(.empty)").last().click();
     const selection = await page.evaluate(() => ColorPickerDialog.exportSelection());

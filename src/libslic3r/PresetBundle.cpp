@@ -132,6 +132,7 @@ static std::vector<std::string> s_project_options {
     "filament_colour_type",
     "filament_multi_colour",
     "ha_material_bindings",
+    "quack_rainbow_filament_preview",
     "wipe_tower_x",
     "wipe_tower_y",
     "prime_tower_object_positions",
@@ -572,6 +573,7 @@ PresetBundle::PresetBundle()
 
     this->project_config.apply_only(FullPrintConfig::defaults(), s_project_options);
     HaMaterialBinding::write(this->project_config, {});
+    this->project_config.opt<ConfigOptionStrings>("quack_rainbow_filament_preview", true)->values.clear();
 }
 
 bool PresetBundle::resolve_preset_config(DynamicPrintConfig &config, Preset::Type type,
@@ -4450,6 +4452,7 @@ void PresetBundle::set_num_filaments(unsigned int n, std::string new_color)
         filament_multi_color->values[i] = filament_color->values[i];
     }
     filament_color_type->resize(n);
+    project_config.opt<ConfigOptionStrings>("quack_rainbow_filament_preview", true)->values.resize(n);
     filament_map->values.resize(n, 1);
     filament_nozzle_map->values.resize(n, 0);
     filament_volume_map->values.resize(n, static_cast<int>(NozzleVolumeType::nvtStandard));
@@ -4526,6 +4529,7 @@ void PresetBundle::update_num_filaments(unsigned int to_del_flament_id)
 
     erase_or_resize(filament_multi_color->values);
     erase_or_resize(filament_color_type->values);
+    erase_or_resize(project_config.opt<ConfigOptionStrings>("quack_rainbow_filament_preview", true)->values);
     erase_or_resize(ams_multi_color_filment);
 
     // Mixed-color metadata. Component IDs reference other slots by 1-based index, so a deleted
@@ -6267,6 +6271,7 @@ static void apply_receiver_mix_relocations(DynamicPrintConfig&                  
     move_strings("filament_colour", false);
     move_strings("filament_multi_colour", false);
     move_strings("filament_colour_type", false);
+    move_strings("quack_rainbow_filament_preview", true);
     move_ints("filament_map");
     move_ints("filament_nozzle_map");
     move_ints("filament_volume_map");
@@ -6593,6 +6598,7 @@ void PresetBundle::load_config_file_config(const std::string &name_or_path, bool
 
         // A new project must not inherit the previous project physical-roll bindings.
         HaMaterialBinding::write(this->project_config, {});
+        this->project_config.opt<ConfigOptionStrings>("quack_rainbow_filament_preview", true)->values.clear();
         // Legacy projects omit these fields entirely. Clear the previous
         // project's definitions before applying any authored mixed slots.
         if (!is_published)
@@ -6600,6 +6606,7 @@ void PresetBundle::load_config_file_config(const std::string &name_or_path, bool
         // Load the project config values. In published mode only the plate/bed geometry keys
         // cross over (the receiver must not inherit the author's filament/purge data).
         this->project_config.apply_only(config, is_published ? s_project_options_published : s_project_options);
+        this->project_config.opt<ConfigOptionStrings>("quack_rainbow_filament_preview", true)->values.resize(num_filaments);
         // Older projects inherit one-element mixed defaults, regardless of their filament count.
         if (!is_published)
             resize_mixed_filament_metadata(this->project_config, num_filaments, num_filaments);

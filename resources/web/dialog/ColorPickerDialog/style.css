@@ -44,6 +44,9 @@ body {
   height: 360px;
 }
 
+.main-wrapper.with-rainbow-controls { height: 390px }
+.main-wrapper.with-rainbow-spacing { height: 450px }
+
 /* ---------- Palette sidebar ---------- */
 .left-panel {
   flex: 0 0 160px;
@@ -536,3 +539,23 @@ body {
 
 .color-item:focus-visible, .saved-swatch:focus-visible,
 select:focus-visible, button:focus-visible { outline: 2px solid var(--main-color); outline-offset: -1px; }
+.rainbow-controls {
+  margin: 0.6em 0;
+  flex: none;
+}
+
+#rainbowSpacingRow:not([hidden]) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 5.5em max-content;
+  align-items: center;
+  gap: 4px;
+}
+
+.rainbow-controls input[type="number"] {
+  width: 100%;
+}
+
+.rainbow-hint {
+  grid-column: 1 / -1;
+  font-size: 0.9em;
+}

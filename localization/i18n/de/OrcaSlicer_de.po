@@ -32325,6 +32325,26 @@ msgid "Gradient"
 msgstr "Verlauf"
 
 # AI Translated
+#: src/slic3r/GUI/ColorPickerDialog.cpp:349
+msgid "Rainbow filament preview"
+msgstr "Regenbogenfilament-Vorschau"
+
+# AI Translated
+#: src/slic3r/GUI/ColorPickerDialog.cpp:350
+msgid "Filament between colors"
+msgstr "Filament zwischen den Farben"
+
+# AI Translated
+#: src/slic3r/GUI/ColorPickerDialog.cpp:351
+msgid "Unit"
+msgstr "Einheit"
+
+# AI Translated
+#: src/slic3r/GUI/ColorPickerDialog.cpp:352
+msgid "The color sequence repeats as filament is used."
+msgstr "Die Farbfolge wiederholt sich beim Filamentverbrauch."
+
+# AI Translated
 msgid "Gradient start"
 msgstr "Verlaufsanfang"
 

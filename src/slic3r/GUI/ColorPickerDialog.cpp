@@ -1,4 +1,5 @@
 #include "ColorPickerDialog.hpp"
+#include "RainbowFilamentPreview.hpp"
 #include "Widgets/WebViewHostDialog.hpp"
 #include "Widgets/WebView.hpp"
 #include <wx/dialog.h>
@@ -345,6 +346,10 @@ nlohmann::json color_picker_ui_strings()
         {"Gradients", _u8L("Gradients")},
         {"Solid", _u8L_CONTEXT("Solid", "Color picker")},
         {"Gradient", _u8L("Gradient")},
+        {"Rainbow filament preview", _u8L("Rainbow filament preview")},
+        {"Filament between colors", _u8L("Filament between colors")},
+        {"Unit", _u8L("Unit")},
+        {"The color sequence repeats as filament is used.", _u8L("The color sequence repeats as filament is used.")},
         {"Gradient start", _u8L("Gradient start")},
         {"Gradient end", _u8L("Gradient end")},
         {"Gradient color", _u8L("Gradient color")},
@@ -779,10 +784,10 @@ wxPoint color_picker_panel_position(const wxRect& anchor, const wxRect& work_are
 } // namespace
 
 ColorPickerDialog::ColorPickerDialog(wxWindow* parent, const ColorSelection& initial, ColorPickerOptions options,
-                                   bool preserve_multi_color, wxWindow* anchor)
+                                   bool preserve_multi_color, wxWindow* anchor, std::string rainbow_preview)
     : WebViewHostDialog(parent, wxID_ANY, _L("Color Picker"), wxDefaultPosition, wxDefaultSize,
                         wxCAPTION | wxSYSTEM_MENU | wxCLOSE_BOX | wxFRAME_NO_TASKBAR),
-      m_initial(initial), m_options(options), m_preserve_multi_color(preserve_multi_color)
+      m_initial(initial), m_options(options), m_rainbow_preview(std::move(rainbow_preview)), m_preserve_multi_color(preserve_multi_color)
 {
     Bind(wxEVT_CLOSE_WINDOW, [this](wxCloseEvent&) { finish(wxID_CANCEL); });
     Bind(wxEVT_CHAR_HOOK, [this](wxKeyEvent& event) {
@@ -805,7 +810,13 @@ ColorPickerDialog::ColorPickerDialog(wxWindow* parent, const ColorSelection& ini
     if (display_index == wxNOT_FOUND)
         display_index = 0;
     m_work_area = wxDisplay(static_cast<unsigned int>(display_index)).GetClientArea();
-    const auto normalized = normalize_color_selection(initial, options);
+    if (m_options.allow_rainbow) {
+        if (const auto rainbow = load_rainbow_filament_preview(m_rainbow_preview)) {
+            m_initial = filament_color_picker_initial({rainbow->colors, true, rainbow->colors.front()});
+            m_preserve_multi_color = false;
+        }
+    }
+    const auto normalized = normalize_color_selection(m_initial, options);
     if (normalized)
         m_initial = *normalized;
     // Read the sidebar state before the WebView exists: add_user_scripts() passes it to the page,
@@ -1078,6 +1089,21 @@ void ColorPickerDialog::handle_web_command(const nlohmann::json& payload)
         const auto selection = color_selection_from_json(*value, m_options);
         if (!selection)
             return;
+        const auto rainbow = payload.find("rainbow");
+        std::string rainbow_data;
+        if (m_options.allow_rainbow && rainbow != payload.end() && !rainbow->is_null()) {
+            if (!rainbow->is_object() || !std::holds_alternative<ColorGradient>(*selection))
+                return;
+            auto settings = *rainbow;
+            settings["colors"] = color_selection_to_json(*selection)["colors"];
+            for (auto& color : settings["colors"])
+                color = color.get<std::string>().substr(0, 7);
+            const auto preview = parse_rainbow_filament_preview(settings);
+            if (!preview)
+                return;
+            rainbow_data = rainbow_filament_preview_json(*preview).dump();
+        }
+        m_rainbow_preview = std::move(rainbow_data);
         m_selection = *selection;
         finish(wxID_OK);
     } else if (*command == "update_favorites") {
@@ -1118,9 +1144,11 @@ void ColorPickerDialog::send_initial_state()
     nlohmann::json favorites = nlohmann::json::array();
     for (const ColorSelection& selection : m_favorites)
         favorites.push_back(color_selection_to_json(selection));
+    const auto rainbow = m_options.allow_rainbow ? load_rainbow_filament_preview(m_rainbow_preview) : std::nullopt;
     const nlohmann::json payload = {{"command", "init"}, {"page_id", m_page_id},
                                    {"options", {{"allow_gradient", m_options.allow_gradient}, {"allow_alpha", m_options.allow_alpha},
-                                                {"max_gradient_colors", m_options.gradient_color_limit()}}},
+                                                {"max_gradient_colors", m_options.gradient_color_limit()}, {"allow_rainbow", m_options.allow_rainbow}}},
+                                   {"rainbow", rainbow ? rainbow_filament_preview_json(*rainbow) : nlohmann::json(nullptr)},
                                    {"can_sample_screen", ColorSampler::m_sampler_available},
                                    {"selection", color_selection_to_json(m_initial)}, {"favorites", std::move(favorites)},
                                    {"favorites_writable", m_favorites_writable}, {"preserve_multi_color", m_preserve_multi_color},
