@@ -1,5 +1,6 @@
 #include "FilamentPickerDialog.hpp"
 #include "ColorPickerDialog.hpp"
+#include "RainbowFilamentPreview.hpp"
 #include "libslic3r/Color.hpp"
 #include <optional>
 #include <utility>
@@ -85,7 +86,8 @@ void FilamentPickerDialog::StartFlashing()
 }
 
 FilamentPickerDialog::FilamentPickerDialog(wxWindow *parent, const wxString& fila_id, const FilamentColor& fila_color, const std::string& fila_type,
-                                           std::optional<FilamentColorPickerValue> ordered_color)
+                                           std::optional<FilamentColorPickerValue> ordered_color,
+                                           std::optional<std::string> rainbow_preview)
     : DPIDialog(parent ? parent : wxGetApp().mainframe,
         wxID_ANY,
         _L("Select Filament"),
@@ -99,6 +101,7 @@ FilamentPickerDialog::FilamentPickerDialog(wxWindow *parent, const wxString& fil
     m_is_data_loaded = LoadFilamentData(fila_id);
     m_cur_filament_color = fila_color;
     m_ordered_color = std::move(ordered_color);
+    m_rainbow_preview = std::move(rainbow_preview);
     wxString color_name = m_color_query->GetFilaColorName(fila_id, fila_color);
     m_cur_color_name = new wxString(color_name);
 
@@ -601,13 +604,22 @@ void FilamentPickerDialog::BindEvents()
             }
             const auto initial = filament_color_picker_initial(current);
             std::optional<ColorSelection> selected;
+            bool edited_rainbow = false;
             {
-                ColorPickerDialog dialog(this, initial, {true, true}, !filament_color_picker_selection(current), m_more_btn);
-                if (dialog.ShowModal() == wxID_OK)
-                    selected = dialog.selection();
+                const auto& rainbow = m_rainbow_change ? m_rainbow_change : m_rainbow_preview;
+                const std::string before = rainbow.value_or(std::string{});
+                ColorPickerDialog dialog(this, initial, {true, true, COLOR_PICKER_MAX_GRADIENT_COLORS, rainbow.has_value()},
+                    !filament_color_picker_selection(current), m_more_btn, before);
+                if (dialog.ShowModal() == wxID_OK) {
+                    if (rainbow && (load_rainbow_filament_preview(before) || !dialog.rainbow_preview().empty())) {
+                        m_rainbow_change = dialog.rainbow_preview();
+                        edited_rainbow = true;
+                    } else
+                        selected = dialog.selection();
+                }
             }
             StartClickDetection();
-            if (!filament_color_picker_changed(initial, selected))
+            if (edited_rainbow || !filament_color_picker_changed(initial, selected))
                 return;
 
             m_custom_selection = selected;

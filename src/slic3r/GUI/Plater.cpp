@@ -6100,6 +6100,7 @@ void Sidebar::add_custom_filament(wxColour new_col, const std::string& preset_na
         rotate_strings("filament_colour");
         rotate_strings("filament_multi_colour");
         rotate_strings("filament_colour_type");
+        rotate_strings("quack_rainbow_filament_preview");
         rotate_ints("filament_map");
         rotate_ints("filament_nozzle_map");
         rotate_ints("filament_volume_map");
@@ -11934,6 +11935,7 @@ void Plater::priv::reset(bool apply_presets_change, bool reload_presets)
     m_pending_published_keys.clear();
     m_pending_material_keys.clear();
     m_pending_published_legacy_process = false;
+    wxGetApp().preset_bundle->project_config.opt<ConfigOptionStrings>("quack_rainbow_filament_preview", true)->values.clear();
 
     set_project_filename("");
     BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << __LINE__ << " call set_project_filename: empty";

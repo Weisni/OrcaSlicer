@@ -24,6 +24,9 @@
   const canvas = byId("spectrum"), context = canvas.getContext("2d");
   const paletteCombo = byId("paletteCombo"), palette = byId("palette"), preview = byId("colorPreview"), confirmBtn = byId("confirmBtn");
   const modeSwitch = byId("modeSwitch"), satSlider = byId("satSlider"), opacitySlider = byId("opacitySlider");
+  const rainbowControls = byId("rainbowControls"), rainbowEnabled = byId("rainbowEnabled");
+  const rainbowSpacing = byId("rainbowSpacing"), rainbowUnit = byId("rainbowUnit");
+  const pickerLayout = document.querySelector(".main-wrapper");
   const gradientBar = byId("gradientCtrlBar"), gradientStops = byId("gradientStops"), gradientAdd = byId("gradientAdd"), gradientRemove = byId("gradientRemove");
   const hostGradientLimit = (options) => options.max_gradient_colors === undefined ? 2 : options.max_gradient_colors;
   const originalPreview = byId("originalPreview"), palettePanel = byId("palettePanel"), paletteToggle = byId("paletteToggle");
@@ -117,6 +120,11 @@
     preview.title = `${T("Save current color")}\n${selection.colors.join(" → ")}`;
     if (SPECTRUM_FOLLOWS_SATURATION && hsl[1] !== spectrumSaturation) { spectrumSaturation = hsl[1]; paintSpectrum(); }
     updateIndicator(hsl);
+    if (state.mode !== "gradient") rainbowEnabled.checked = false;
+    byId("rainbowSpacingRow").hidden = !rainbowEnabled.checked;
+    pickerLayout.classList.toggle("with-rainbow-controls", !rainbowControls.hidden);
+    pickerLayout.classList.toggle("with-rainbow-spacing", rainbowEnabled.checked);
+    scheduleResize();
     updateConfirm();
   }
 
@@ -155,6 +163,7 @@
   function editors() {
     const inputs = [hexInput, ...rgbInputs, ...hslInputs];
     if (state.options.allow_alpha) inputs.push(opacityInput);
+    if (rainbowEnabled.checked) inputs.push(rainbowSpacing);
     return inputs;
   }
   // OK stays disabled while any visible editor holds an invalid or incomplete value.
@@ -242,6 +251,12 @@
     favoritesWritable = payload.favorites_writable !== false;
     preview.disabled = !favoritesWritable;
     byId("modeControls").classList.toggle("hidden", !state.options.allow_gradient);
+    rainbowControls.hidden = payload.options?.allow_rainbow !== true;
+    rainbowEnabled.checked = !rainbowControls.hidden && payload.rainbow != null;
+    if (rainbowEnabled.checked) {
+      rainbowSpacing.value = payload.rainbow.spacing;
+      rainbowUnit.value = payload.rainbow.grams ? "g" : "mm";
+    }
     for (const option of paletteCombo.options) option.hidden = option.value === "gradient" && !state.options.allow_gradient;
     const ui = payload.ui || {}; // Restore the sidebar the way it was left; a palette this caller can't use falls back to basic.
     const saved = [...paletteCombo.options].find((option) => option.value === ui.palette && !option.hidden);
@@ -416,6 +431,10 @@
     model.setMode(state, modeSwitch.checked ? "gradient" : "solid");
     render(true);
   });
+  rainbowEnabled.addEventListener("change", () => {
+    if (rainbowEnabled.checked) model.setMode(state, "gradient");
+    render(true);
+  });
   // Click on the track selects the nearest thumb. Keyboard users tab to a thumb and press Enter or Space.
   gradientStops.addEventListener("click", (event) => {
     if (state.mode !== "gradient") return;
@@ -460,7 +479,11 @@
     return inputs.every((input) => input.reportValidity());
   }
   function confirm() {
-    if (initialized && validateEditors()) emit("confirm", {selection: model.exportSelection(state)});
+    if (!initialized || !validateEditors()) return;
+    const data = {selection: model.exportSelection(state)};
+    if (!rainbowControls.hidden)
+      data.rainbow = rainbowEnabled.checked ? {spacing: rainbowSpacing.valueAsNumber, grams: rainbowUnit.value === "g"} : null;
+    emit("confirm", data);
   }
   preview.addEventListener("click", () => {
     if (!initialized || !favoritesWritable || !validateEditors()) return;

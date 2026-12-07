@@ -178,7 +178,7 @@ public:
     }
     float get_estimated_time() const { return m_total_time[static_cast<size_t>(m_settings.time_mode)]; }
     float get_estimated_time_at(size_t id) const;
-    Color get_vertex_color(const PathVertex& vertex) const;
+    Color get_vertex_color(const PathVertex& vertex, size_t preview_index = static_cast<size_t>(-1)) const;
 
     size_t get_extrusion_roles_count() const { return m_extrusion_roles.get_roles_count(); }
     std::vector<EGCodeExtrusionRole> get_extrusion_roles() const { return m_extrusion_roles.get_roles(); }
@@ -332,6 +332,7 @@ private:
 
     // Cache for the colors to reduce the need to recalculate colors of all the vertices.
     std::vector<ColorWithAlpha> m_vertices_colors;
+    PaletteWithAlpha m_preview_colors;
     // ORCA: the enabled segments list the translucent ones last, see update_enabled_entities().
     bool m_has_translucent_colors{ false };
     size_t m_enabled_translucent_segments_count{ 0 };

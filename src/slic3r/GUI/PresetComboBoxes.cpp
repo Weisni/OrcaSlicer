@@ -73,6 +73,7 @@
 #include "HaMaterialProvider.hpp"
 #include "libslic3r/HaMaterialEditSlot.hpp"
 #include "ColorPickerDialog.hpp"
+#include "RainbowFilamentPreview.hpp"
 #include "wxExtensions.hpp"
 
 #include "DeviceCore/DevManager.h"
@@ -950,12 +951,17 @@ PlaterPresetComboBox::PlaterPresetComboBox(wxWindow *parent, Preset::Type preset
 
                 // Show filament picker dialog
                 FilamentPickerDialog dialog(this, fila_id, fila_color, fila_type,
-                    filament_color_picker_value(m_preset_bundle->project_config, m_filament_idx));
+                    filament_color_picker_value(m_preset_bundle->project_config, m_filament_idx), rainbow_preview_settings());
 
                 if (!dialog.IsDataLoaded()) {
                     // If FilamentPicker fails, fallback to default color picker
-                    show_default_color_picker();
-                } else if (dialog.ShowModal() == wxID_OK && dialog.HasSelectionChanged()) {
+                    if (!show_default_color_picker())
+                        return;
+                } else if (dialog.ShowModal() == wxID_OK) {
+                    if (const auto& rainbow = dialog.GetRainbowPreviewChange())
+                        set_rainbow_preview_settings(*rainbow);
+                    if (!dialog.HasSelectionChanged())
+                        return;
                     if (const auto& custom = dialog.GetCustomColorSelection()) {
                         const auto value = filament_color_picker_result(*custom);
                         sync_colour_config(value.colors, value.gradient);
@@ -982,10 +988,10 @@ PlaterPresetComboBox::PlaterPresetComboBox(wxWindow *parent, Preset::Type preset
                             }
                         }
                     }
-                }
-            } else {
-                show_default_color_picker();
-            }
+                } else
+                    return;
+            } else if (!show_default_color_picker())
+                return;
             wxCommandEvent *evt = new wxCommandEvent(EVT_FILAMENT_COLOR_CHANGED);
             evt->SetInt(m_filament_idx);
             wxQueueEvent(wxGetApp().plater(), evt);
@@ -1743,15 +1749,50 @@ FilamentColor PlaterPresetComboBox::get_cur_color_info()
     return fila_color;
 }
 
-void PlaterPresetComboBox::show_default_color_picker()
+std::optional<std::string> PlaterPresetComboBox::rainbow_preview_settings() const
 {
-    const auto value = filament_color_picker_value(wxGetApp().preset_bundle->project_config, m_filament_idx);
+    const auto& bundle = *m_preset_bundle;
+    if (m_filament_idx >= bundle.filament_presets.size() || bundle.is_mixed_filament(m_filament_idx))
+        return std::nullopt;
+    const auto* option = bundle.project_config.option<ConfigOptionStrings>(rainbow_filament_config_key);
+    return option && m_filament_idx < option->values.size() ? option->values[m_filament_idx] : std::string{};
+}
+
+void PlaterPresetComboBox::set_rainbow_preview_settings(const std::string& value)
+{
+    const auto before = rainbow_preview_settings();
+    if (!before || *before == value)
+        return;
+    auto& settings = m_preset_bundle->project_config.opt<ConfigOptionStrings>(rainbow_filament_config_key, true)->values;
+    settings.resize(m_preset_bundle->filament_presets.size());
+    settings[m_filament_idx] = value;
+    wxGetApp().plater()->update_project_dirty_from_presets();
+    wxGetApp().plater()->reload_print();
+}
+
+bool PlaterPresetComboBox::show_default_color_picker()
+{
+    const auto value = filament_color_picker_value(m_preset_bundle->project_config, m_filament_idx);
     const auto initial = filament_color_picker_initial(value);
-    ColorPickerDialog dialog(this, initial, {true, true}, !filament_color_picker_selection(value), clr_picker);
-    if (dialog.ShowModal() == wxID_OK && filament_color_picker_changed(initial, dialog.selection())) {
+    const auto settings = rainbow_preview_settings();
+    const auto rainbow = load_rainbow_filament_preview(settings.value_or(std::string{}));
+    ColorPickerDialog dialog(this, initial, {true, true, COLOR_PICKER_MAX_GRADIENT_COLORS, settings.has_value()},
+        !rainbow && !filament_color_picker_selection(value), clr_picker, settings.value_or(std::string{}));
+    if (dialog.ShowModal() != wxID_OK)
+        return false;
+
+    const auto& after = dialog.rainbow_preview();
+    if (settings && (rainbow || !after.empty())) {
+        set_rainbow_preview_settings(after);
+        return false;
+    }
+
+    if (filament_color_picker_changed(initial, dialog.selection())) {
         const auto selected = filament_color_picker_result(*dialog.selection());
         sync_colour_config(selected.colors, selected.gradient);
+        return true;
     }
+    return false;
 }
 
 void PlaterPresetComboBox::sync_colour_config(const std::vector<std::string> &clrs, bool is_gradient)

@@ -30,6 +30,7 @@ struct ColorPickerOptions {
     bool allow_gradient = false;
     bool allow_alpha = false;
     std::size_t max_gradient_colors = COLOR_PICKER_MAX_GRADIENT_COLORS;
+    bool allow_rainbow = false;
 
     constexpr std::size_t gradient_color_limit() const
     {
@@ -59,10 +60,11 @@ class ColorPickerDialog : public WebViewHostDialog
 {
 public:
     ColorPickerDialog(wxWindow* parent, const ColorSelection& initial, ColorPickerOptions options = {},
-                      bool preserve_multi_color = false, wxWindow* anchor = nullptr);
+                      bool preserve_multi_color = false, wxWindow* anchor = nullptr, std::string rainbow_preview = {});
     ~ColorPickerDialog() override;
 
     const std::optional<ColorSelection>& selection() const { return m_selection; }
+    const std::string& rainbow_preview() const { return m_rainbow_preview; }
 
 private:
     void add_user_scripts() override;
@@ -84,6 +86,7 @@ private:
     std::optional<ColorSelection> m_selection;
     std::vector<ColorSelection> m_favorites;
     std::string m_page_id;
+    std::string m_rainbow_preview;
     bool m_preserve_multi_color = false;
     bool m_init_sent = false;
     bool m_page_ready = false;

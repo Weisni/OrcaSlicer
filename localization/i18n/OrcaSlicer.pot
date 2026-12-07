@@ -27816,6 +27816,22 @@ msgstr ""
 msgid "Gradient"
 msgstr ""
 
+#: src/slic3r/GUI/ColorPickerDialog.cpp:349
+msgid "Rainbow filament preview"
+msgstr ""
+
+#: src/slic3r/GUI/ColorPickerDialog.cpp:350
+msgid "Filament between colors"
+msgstr ""
+
+#: src/slic3r/GUI/ColorPickerDialog.cpp:351
+msgid "Unit"
+msgstr ""
+
+#: src/slic3r/GUI/ColorPickerDialog.cpp:352
+msgid "The color sequence repeats as filament is used."
+msgstr ""
+
 msgid "Gradient start"
 msgstr ""
 

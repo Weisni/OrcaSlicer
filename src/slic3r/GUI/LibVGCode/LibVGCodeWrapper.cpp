@@ -17,6 +17,8 @@
 
 #include "libslic3r/libslic3r.h"
 #include "LibVGCodeWrapper.hpp"
+#include "libslic3r/RainbowFilament.hpp"
+#include "slic3r/GUI/RainbowFilamentPreview.hpp"
 #include "slic3r/GUI/3DScene.hpp"
 
 #include <limits>
@@ -237,7 +239,7 @@ static bool starts_path(const Slic3r::GCodeProcessorResult::MoveVertex& prev,
 
 GCodeInputData convert(const Slic3r::GCodeProcessorResult& result, const std::vector<std::string>& str_tool_colors,
     const std::vector<std::string>& str_color_print_colors, const Viewer& viewer,
-    const Slic3r::Transform3d* belt_xform)
+    const Slic3r::Transform3d* belt_xform, const std::vector<std::string>& rainbow_settings)
 {
     GCodeInputData ret;
 
@@ -255,6 +257,28 @@ GCodeInputData convert(const Slic3r::GCodeProcessorResult& result, const std::ve
     ret.tools_colors = convert_filament_colors(str_tool_colors);
     ret.color_print_colors = convert_filament_colors(str_color_print_colors.empty() ? str_tool_colors : str_color_print_colors);
 
+    struct RainbowSpool {
+        std::vector<Slic3r::RainbowFilamentColor> colors;
+        double spacing = 0;
+        Slic3r::RainbowFilamentFeed feed;
+    };
+    std::vector<RainbowSpool> rainbows(rainbow_settings.size());
+    bool has_rainbow = false;
+    for (size_t i = 0; i < rainbow_settings.size(); ++i) {
+        const auto settings = Slic3r::GUI::load_rainbow_filament_preview(rainbow_settings[i]);
+        if (!settings)
+            continue;
+        auto& spool = rainbows[i];
+        spool.spacing = Slic3r::rainbow_filament_interval_mm(settings->spacing, settings->in_grams,
+            i < result.filament_diameters.size() ? result.filament_diameters[i] : 0.,
+            i < result.filament_densities.size() ? result.filament_densities[i] : 0.);
+        if (spool.spacing <= 0)
+            continue;
+        for (const auto& color : convert_filament_colors(settings->colors))
+            spool.colors.push_back({color[0], color[1], color[2]});
+        has_rainbow = true;
+    }
+
     const std::vector<Slic3r::GCodeProcessorResult::MoveVertex>& moves = result.moves;
     // One vertex per move after the first, plus a phantom in front of every path start. Reserving
     // the exact count leaves nothing to shrink afterwards, and shrinking would copy the whole array
@@ -264,6 +288,8 @@ GCodeInputData convert(const Slic3r::GCodeProcessorResult& result, const std::ve
         if (starts_path(moves[i - 1], moves[i], i == 1))
             ++vertices_count;
     ret.vertices.reserve(vertices_count);
+    if (has_rainbow)
+        ret.preview_colors.resize(vertices_count);
     // libvgcode numbers its layers from the vertices it is given and expects them to
     // arrive one layer after the other with consecutive ids: a layer without any move
     // (a belt file can carry layer changes that print nothing) would leave a gap, and
@@ -323,6 +349,18 @@ GCodeInputData convert(const Slic3r::GCodeProcessorResult& result, const std::ve
             /* ORCA: Add Jerk visualization support */ curr.jerk };
 #endif // VGCODE_ENABLE_COG_AND_TOOL_MARKERS
         ret.vertices.emplace_back(vertex);
+        if (curr.extruder_id < rainbows.size() && rainbows[curr.extruder_id].spacing > 0) {
+            auto& spool = rainbows[curr.extruder_id];
+            if (curr_type == EMoveType::Extrude || curr_type == EMoveType::Retract || curr_type == EMoveType::Unretract) {
+                const double used = spool.feed.advance(curr.delta_extruder);
+                if (curr_type == EMoveType::Extrude) {
+                    // The segment uses the middle color of the filament its move consumes.
+                    const auto color = Slic3r::rainbow_filament_color(spool.colors, spool.spacing, spool.feed.consumed() - used / 2.);
+                    if (color)
+                        ret.preview_colors[ret.vertices.size() - 1] = {(*color)[0], (*color)[1], (*color)[2], 255};
+                }
+            }
+        }
     }
     assert(ret.vertices.size() == vertices_count);
     // A no-op when the count above is exact; restores the exact fit if the count ever drifts.

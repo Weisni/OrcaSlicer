@@ -121,6 +121,19 @@
       </div>
     </div>
 
+    <div id="rainbowControls" class="rainbow-controls" hidden>
+      <label><input id="rainbowEnabled" type="checkbox"> <span data-i18n="Rainbow filament preview">Rainbow filament preview</span></label>
+      <div id="rainbowSpacingRow" hidden>
+        <label for="rainbowSpacing" data-i18n="Filament between colors">Filament between colors</label>
+        <input id="rainbowSpacing" type="number" min="0.000001" step="any" value="1000" required>
+        <select id="rainbowUnit" aria-label="Unit" data-i18n-aria-label="Unit">
+          <option value="mm">mm</option>
+          <option value="g">g</option>
+        </select>
+        <div class="rainbow-hint" data-i18n="The color sequence repeats as filament is used.">The color sequence repeats as filament is used.</div>
+      </div>
+    </div>
+
     <div class="bottom-container">
       <button id="originalPreview" type="button" class="color-preview original-preview"  title="Original color" data-i18n-title="Original color">
         <svg viewBox="0 0 24 24" width="24" height="24">
