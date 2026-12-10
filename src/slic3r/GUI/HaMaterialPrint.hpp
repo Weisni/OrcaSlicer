@@ -5,7 +5,10 @@
 #include "I18N.hpp"
 #include "DeviceCore/DevManager.h"
 #include "DeviceCore/DevFilaSystem.h"
+#include <boost/uuid/random_generator.hpp>
+#include <boost/uuid/uuid_io.hpp>
 #include "libslic3r/ProjectTask.hpp"
+#include "libslic3r/HaPrintReservation.hpp"
 #include "slic3r/Utils/BBLNetworkPlugin.hpp"
 #include <memory>
 #include <set>
@@ -13,6 +16,10 @@
 namespace Slic3r::GUI::HaMaterialPrint {
 struct Ticket {
     std::string source, printer_id, profile_context;
+    std::string approved_shortage_spool;
+    nlohmann::json successor;
+
+    bool without_stock_tracking() const { return !approved_shortage_spool.empty(); }
     std::vector<HaMaterialBinding::Binding> bindings;
     std::vector<HaMaterialBinding::Usage> usages;
     std::vector<HaMaterialBinding::Resolved> expected;
@@ -87,10 +94,12 @@ inline std::vector<HaMaterialBinding::Resolved> check(const Ticket &ticket, Mach
         }
     }
     const auto snapshot = allow_unmapped ? HaMaterialProvider::snapshot() : HaMaterialProvider::fresh_snapshot();
+    if (ticket.without_stock_tracking() && !snapshot.value("capabilities", nlohmann::json::object()).value("stockless_print_v1", false))
+        throw std::runtime_error(_u8L("Update the Quack Materials integration before printing without stock tracking."));
     try {
         return HaMaterialBinding::preflight(ticket.bindings,ticket.usages,snapshot,
             ticket.source,HaMaterialProvider::physical_device_id(),machine->get_dev_id(),live_slots(machine),job_uuid,
-            ticket.manual_external,allow_unmapped);
+            ticket.manual_external,allow_unmapped,ticket.approved_shortage_spool);
     } catch (const HaMaterialBinding::ExternalMappingError &error) {
         switch (error.reason) {
         case HaMaterialBinding::ExternalMappingError::requires_multiple:
@@ -107,13 +116,15 @@ inline std::vector<HaMaterialBinding::Resolved> check(const Ticket &ticket, Mach
 }
 inline std::shared_ptr<Ticket> prepare(const DynamicPrintConfig &config, size_t count,
     const std::vector<HaMaterialBinding::Usage> &usages, MachineObject *machine,
-    const std::set<size_t> &manual_external = {}, bool allow_unmapped = false)
+    const std::set<size_t> &manual_external = {}, bool allow_unmapped = false,
+    const std::string &approved_shortage_spool = {})
 {
     auto ticket = std::make_shared<Ticket>();
     ticket->source = HaMaterialProvider::endpoint(); ticket->printer_id = machine->get_dev_id();
     ticket->profile_context = HaMaterialContext::key(HaMaterialSource::profile_context(config, config));
     ticket->bindings = HaMaterialBinding::read(config,count); ticket->usages = usages;
     ticket->manual_external = manual_external;
+    ticket->approved_shortage_spool = approved_shortage_spool;
     ticket->expected = check(*ticket,machine,{},allow_unmapped);
     return ticket;
 }
@@ -157,10 +168,14 @@ inline void apply_mapping(const Ticket &ticket, const std::vector<FilamentInfo> 
         item.mapping_result = 0;
     }
 }
-inline std::vector<HaMaterialBinding::Resolved> verify_mapping(const Ticket &ticket, const std::string &job_uuid)
+inline std::vector<HaMaterialBinding::Resolved> verify_mapping(const Ticket &ticket, const std::string &job_uuid,
+    bool preparing_stockless = false)
 {
-    if (job_uuid.empty()) throw std::runtime_error("The HA print reservation is missing");
+    if (job_uuid.empty() && (!preparing_stockless || !ticket.without_stock_tracking()))
+        throw std::runtime_error("The HA print reservation is missing");
     const auto current = check(ticket,paired_machine(ticket.printer_id),job_uuid);
+    if (current.size() != ticket.expected.size())
+        throw std::runtime_error("A printer slot changed after material mapping; reopen the print dialog");
     for (const auto &row : current) {
         const auto expected = std::find_if(ticket.expected.begin(),ticket.expected.end(),[&](const auto &item) { return item.project_index == row.project_index; });
         if (expected == ticket.expected.end() || row.slot != expected->slot || row.revision != expected->revision ||
@@ -170,14 +185,34 @@ inline std::vector<HaMaterialBinding::Resolved> verify_mapping(const Ticket &tic
     }
     return current;
 }
-inline void before_dispatch(const Ticket &ticket, const std::string &job_uuid, const std::string &print_name,
-    const nlohmann::json &preheat = {}, const std::function<void()> &begin_claim = {})
+inline nlohmann::json binding_payload(const std::vector<HaMaterialBinding::Resolved> &rows)
 {
-    nlohmann::json allocations = nlohmann::json::array();
-    for (const auto &row : verify_mapping(ticket,job_uuid)) {
+    auto allocations = nlohmann::json::array();
+    for (const auto &row : rows) {
         allocations.push_back({{"filament_index",row.project_index},{"spool_uuid",row.spool_uuid},{"slot",row.slot},{"revision",row.revision}});
         if (row.manual_external) allocations.back()["manual_external"] = true;
     }
+    return allocations;
+}
+inline void reserve_without_stock(const Ticket &ticket, const std::string &print_name, std::string &job_uuid)
+{
+    const auto allocations = binding_payload(verify_mapping(ticket, {}, true));
+    if (!job_uuid.empty()) throw std::runtime_error("An existing HA attempt cannot be reserved twice");
+    // Finalize must know the attempted UUID even if HA commits but the reply is lost.
+    job_uuid = boost::uuids::to_string(boost::uuids::random_generator()());
+    nlohmann::json data = {{"printer_id",ticket.printer_id},{"print_name",print_name},
+        {"allocations",allocations},{"confirmed",true}};
+    if (!ticket.successor.is_null()) data["successor"] = ticket.successor;
+    const auto response = HaInventoryAuthority::provider_job("reserve_untracked",job_uuid,data);
+    const auto &reservation = response.at("provider_job");
+    if (reservation.at("job_uuid") != job_uuid || reservation.at("printer_id") != ticket.printer_id ||
+        reservation.at("status") != "reserved")
+        throw std::runtime_error("HA did not confirm this stockless print attempt");
+}
+inline void before_dispatch(const Ticket &ticket, const std::string &job_uuid, const std::string &print_name,
+    const nlohmann::json &preheat = {}, const std::function<void()> &begin_claim = {})
+{
+    const auto allocations = binding_payload(verify_mapping(ticket,job_uuid));
     nlohmann::json data = {{"printer_id",ticket.printer_id},{"print_name",print_name},{"allocations",allocations}};
     if (!preheat.is_null()) data["preheat"] = preheat;
     // Mark uncertainty only once local mapping validation has succeeded, before
@@ -188,6 +223,28 @@ inline void before_dispatch(const Ticket &ticket, const std::string &job_uuid, c
     if (authorization.at("job_uuid") != job_uuid || authorization.at("printer_id") != ticket.printer_id ||
         authorization.at("status") != "prepared")
         throw std::runtime_error("HA did not authorize a new dispatch for this job and printer");
+}
+// Only call this before any physical dispatch or ambiguous prepare.
+inline void release_before_dispatch(const Ticket &ticket, const std::string &job_uuid)
+{
+    const auto refresh = [&] {
+        if (!HaMaterialProvider::enabled() || HaMaterialProvider::endpoint() != ticket.source ||
+            HaMaterialProvider::physical_device_id() != ticket.printer_id)
+            throw std::runtime_error("Reconnect the Home Assistant source owning this reservation");
+        HaInventoryAuthority::refresh_current();
+    };
+    HaPrintReservation::release_before_dispatch(refresh,[&] {
+        if (ticket.without_stock_tracking()) {
+            HaInventoryAuthority::provider_job("release_untracked",job_uuid,{{"confirmed",true}});
+            return;
+        }
+        auto &store = wxGetApp().filament_inventory().store();
+        const auto job = store.get_job(job_uuid);
+        if (job.state == FilamentInventory::JobState::discarded) return;
+        if (job.state != FilamentInventory::JobState::reserved || job.printer_id != ticket.printer_id)
+            throw std::runtime_error("This Home Assistant print reservation requires review");
+        store.discard_job(job_uuid);
+    });
 }
 inline void dispatch_result(const std::string &job_uuid, const std::string &outcome)
 {

@@ -310,3 +310,40 @@ TEST_CASE("Authenticated full and delta reads renew material observation age", "
     reply["snapshot"]["revision"] = 3;
     CHECK_THROWS(merge_sync(initial, reply));
 }
+
+TEST_CASE("Recovered print transitions use the newly read HA capabilities when server versions change", "[HaInventoryTransport][Regression]")
+{
+    const std::string source = "http://localhost:8123/api/quack_material_demo/materials";
+    const std::string job = "22222222-2222-4222-8222-222222222222";
+    const Json saved = {{"request_key", "same-receipt"}, {"job_uuid", job},
+                        {"command", "dispatch_result"}, {"data", {{"outcome", "accepted"}}}};
+    const Json old_ha = {{"capabilities", Json::object()}};
+    const Json new_ha = {{"capabilities", {{"rest_v1_routes", true}, {"stockless_print_v1", true}}}};
+    const auto legacy = provider_job_request(source, saved, old_ha);
+    CHECK(legacy.url == "http://localhost:8123/api/quack_material_demo/action/provider_job");
+    CHECK(legacy.body.at("job_uuid") == job);
+    CHECK(legacy.body.at("command") == "dispatch_result");
+    const auto modern = provider_job_request(source, saved, new_ha);
+    CHECK(modern.url == "http://localhost:8123/api/quack_materials/v1/print-jobs/" + job + "/transitions/dispatch_result");
+    CHECK_FALSE(modern.body.contains("job_uuid"));
+    CHECK_FALSE(modern.body.contains("command"));
+    CHECK(legacy.body.at("request_key") == modern.body.at("request_key"));
+    CHECK(legacy.body.at("data") == modern.body.at("data"));
+    CHECK(saved.at("job_uuid") == job);
+}
+
+TEST_CASE("Recovery retains unsupported stockless commands rather than sending them to an old HA", "[HaInventoryTransport][Regression]")
+{
+    const std::string source = "http://localhost:8123/api/quack_materials/materials";
+    const Json old_ha = {{"capabilities", Json::object()}};
+    const Json new_ha = {{"capabilities", {{"rest_v1_routes", true}, {"stockless_print_v1", true}}}};
+    Json saved = {{"request_key", "pending-stockless"}, {"job_uuid", "22222222-2222-4222-8222-222222222222"},
+                  {"command", "reserve_untracked"}, {"data", Json::object()}};
+    CHECK_THROWS(provider_job_request(source, saved, old_ha));
+    CHECK_NOTHROW(provider_job_request(source, saved, new_ha));
+    saved["command"] = "release_untracked";
+    CHECK_THROWS(provider_job_request(source, saved, old_ha));
+    CHECK_NOTHROW(provider_job_request(source, saved, new_ha));
+    saved["job_uuid"] = "../../unsafe";
+    CHECK_THROWS(provider_job_request(source, saved, new_ha));
+}

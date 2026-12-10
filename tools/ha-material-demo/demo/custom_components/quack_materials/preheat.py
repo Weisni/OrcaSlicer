@@ -567,13 +567,15 @@ class Preheat:
             active = active or job['phase'] not in TERMINAL or job['phase'] == 'handoff'
         return active
 
-    def summaries(self, db=None):
+    def summaries(self, db=None, *, active_only=False):
         """Display-only stored state. A summary never grants fresh readiness."""
         if db is None:
             with self.store.connection() as connection:
-                return self.summaries(connection)
+                return self.summaries(connection, active_only=active_only)
         result = []
-        for row in db.execute('SELECT data FROM job_preheat ORDER BY rowid'):
+        query = ('SELECT data FROM job_preheat WHERE active=1 ORDER BY rowid' if active_only
+                 else 'SELECT data FROM job_preheat ORDER BY rowid')
+        for row in db.execute(query):
             summary = self._response(json.loads(row['data']))
             summary['ready'] = False
             result.append(summary)

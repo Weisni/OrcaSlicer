@@ -55,7 +55,7 @@ async def async_setup_assignment(hass, store, settings, publish):
 
     class AssignmentView(HomeAssistantView):
         url = '/api/quack_materials/slot_assignment'
-        extra_urls = ['/api/quack_material_demo/slot_assignment']
+        extra_urls = ['/api/quack_material_demo/slot_assignment', '/api/quack_materials/v1/printers/slot-assignment']
         name = 'api:quack_material_demo:slot_assignment'
         requires_auth = True
 

@@ -115,7 +115,14 @@ class QuackInventoryCard extends HTMLElement {
   }
   async action(name, data) {
     if (this.busy) return; this.busy=true;
-    try { const result=await this.api('action/'+name,data); this.message='Gespeichert'; await this.refresh(); return result; }
+    try {
+      let result;
+      if(name==='reconcile_observed' && this.data?.rest_v1_routes===true) {
+        const {job_uuid,...body}=data;
+        result=await this.api('v1/print-jobs/'+encodeURIComponent(job_uuid)+'/settlements',{...body,confirmed:true});
+      } else result=await this.api('action/'+name,data);
+      this.message='Gespeichert'; await this.refresh(); return result;
+    }
     catch(e) { this.message=this.error(e); throw e; }
     finally { this.busy=false; }
   }
@@ -701,7 +708,7 @@ class QuackInventoryCard extends HTMLElement {
       }else if(this.view==='customers'){
         top=this.button('Neuer Kunde','new-customer','',locked);content=this.listTable([['Kunde','name'],['Kontakt',''],['Offene Aufträge',''],['Aktionen','']],page.map(c=>[`<b>${e(c.name)}</b>${c.archived?'<small>Archiviert</small>':''}`,`${e(c.contact_name||'—')}<small>${e(c.email)} ${e(c.phone)}</small>`,String((d.orders||[]).filter(o=>o.customer_id===c.id&&!o.archived&&['active','draft'].includes(o.status)).length),`${this.button('Kundendetails','customer-details',c.id)}${this.button('Auftrag für diesen Kunden anlegen','customer-new-order',c.id,locked||c.archived)}`]));
       }else if(this.view==='prints'){
-        content=this.listTable([['Druck','name'],['Zeit','date'],['Status','status'],['Verbrauch','available'],['Auftrag / Kunde','customer'],['Aktionen','']],page.map(j=>{const o=d.orders?.find(o=>o.id===j.customer_order_uuid);return [`<b>${e(j.name)}</b><small>${e(this.label(j.source))}</small>`,e(j.created_at?new Date(j.created_at).toLocaleString('de-DE'):'—'),`<span class="badge">${e(this.label(j.state))}</span>${this.preheatSummary(j.uuid)}`,j.settlement?`${this.grams(Object.values(j.settlement.consumption||{}).reduce((a,b)=>a+b,0))} g<small>${e(this.label(j.settlement.quality))}${j.settlement.estimation?' · automatisch':''}${j.settlement.corrected?' · korrigiert':''}</small>`:'<span class="muted">Unbekannt / offen</span>',`${e(o?.title||'Ohne Auftrag')}<small>${e(d.customers?.find(c=>c.id===o?.customer_id)?.name||'')}</small>`,`${this.button('Auftrag ändern','assign-order',j.uuid,locked||o?.archived)}${this.button('Druckkosten','cost-job',j.uuid)}${j.source==='quack_provider'&&!j.settlement?this.button('Status ändern','set-print-status',j.uuid,locked):''}${j.settlement&&Object.keys(j.settlement.consumption||{}).length&&j.source==='quack_provider'?this.button('Verbrauch korrigieren','correct-consumption',j.uuid,locked):''}${j.can_discard_provider?this.button('Übertragung abgebrochen – Druck nicht gestartet','discard-provider',j.uuid,locked):''}${j.can_reconcile_provider?this.button('Verbrauch prüfen','reconcile-provider',j.uuid,locked):j.state==='needs_review'&&j.source==='printer_observation'?this.button('Verbrauch prüfen','reconcile',j.uuid,locked):''}`];}));
+        content=this.listTable([['Druck','name'],['Zeit','date'],['Status','status'],['Verbrauch','available'],['Auftrag / Kunde','customer'],['Aktionen','']],page.map(j=>{const o=d.orders?.find(o=>o.id===j.customer_order_uuid);return [`<b>${e(j.name)}</b><small>${e(this.label(j.source))}</small>`,e(j.created_at?new Date(j.created_at).toLocaleString('de-DE'):'—'),`<span class="badge">${e(this.label(j.state))}</span>${this.preheatSummary(j.uuid)}`,j.settlement?`${this.grams(Object.values(j.settlement.consumption||{}).reduce((a,b)=>a+b,0))} g<small>${e(this.label(j.settlement.quality))}${j.settlement.estimation?' · automatisch':''}${j.settlement.corrected?' · korrigiert':''}</small>`:'<span class="muted">Unbekannt / offen</span>',`${e(o?.title||'Ohne Auftrag')}<small>${e(d.customers?.find(c=>c.id===o?.customer_id)?.name||'')}</small>`,`${this.button('Auftrag ändern','assign-order',j.uuid,locked||o?.archived)}${this.button('Druckkosten','cost-job',j.uuid)}${j.source==='quack_provider'&&!j.settlement?this.button('Status ändern','set-print-status',j.uuid,locked):''}${j.settlement&&Object.keys(j.settlement.consumption||{}).length&&j.source==='quack_provider'?this.button('Verbrauch korrigieren','correct-consumption',j.uuid,locked):''}${j.can_discard_provider?this.button('Übertragung abgebrochen – Druck nicht gestartet','discard-provider',j.uuid,locked):''}${j.stockless_attempt&&j.state==='reserved'&&!j.settlement?this.button('Nicht gestarteten Druck freigeben','release-stockless',j.uuid,locked):''}${j.can_reconcile_provider?this.button('Verbrauch prüfen','reconcile-provider',j.uuid,locked):j.state==='needs_review'&&(j.source==='printer_observation'||(j.stockless_attempt&&['finish','failed'].includes(j.observed_outcome)))?this.button('Verbrauch prüfen','reconcile',j.uuid,locked):''}`];}));
       }else if(this.view==='history'){
         content=this.listTable([['Zeit','date'],['Rolle','name'],['Änderung','amount'],['Grund / Druck','']],page.map(r=>[e(new Date(r.created_at).toLocaleString('de-DE')),e(rollDisplayName(this.roll(r.spool_id))||r.spool_id),this.grams(r.delta_mg)+' g',`${e(this.label(r.event_type))}<small>${e(r.note)} · ${e(r.job_id)}</small>`]));
       }else if(this.view==='slots'){
@@ -1039,9 +1046,37 @@ class QuackInventoryCard extends HTMLElement {
         overlay.querySelector('[data-color-photo]').onclick=()=>this.openColorPicker(overlay).catch(error=>{overlay.querySelector('.form-error').textContent=this.error(error);});return;
       }
       if (/customer|order/.test(action)) {this.recordEditor(action,id);return;}
+      if (action==='release-stockless') {
+        if (!d.can_edit || this.online===false) throw Error('Bestand ist schreibgeschützt');
+        const job=d.jobs.find(item=>item.uuid===id);
+        if (!job?.stockless_attempt || job.state!=='reserved' || job.settlement) throw Error('Der Druck kann nicht freigegeben werden');
+        const request_key=key();
+        this.editor('Nicht gestarteten Druck freigeben',
+          '<p>Nur bestätigen, wenn der Druck nicht gestartet wurde. Falls die Vorheizung läuft, brich sie zuerst ab.</p>',async()=>{
+          const result=await this.api('v1/print-jobs/'+encodeURIComponent(id)+'/transitions/release_untracked',
+            {request_key,data:{confirmed:true},response:'provider'});
+          this.message='Druckversuch beendet';await this.refresh();return result;
+        },{submitLabel:'Nicht gestartet bestätigen'});return;
+      }
       if(action==='reconcile') {
-        const fields=`<label>Rolle<select name="spool_uuid">${this.options(d.spools.filter(s=>s.status!=='archived').map(s=>[s.uuid,rollDisplayName(s)+' · '+this.grams(s.remaining_mg)+' g']),null)}</select></label><label>Slot<select name="slot">${this.options(d.slots.map(s=>[s.id,s.id]),'A1')}</select></label>`+this.field('grams','Tatsächlicher oder bewusst geschätzter Gesamtverbrauch (g)', '', 'text',true)+`<label>Ergebnis<select name="outcome"><option value="completed">Abgeschlossen</option><option value="failed">Fehlgeschlagen</option></select></label><label>Verbrauchsqualität<select name="quality"><option value="estimated">Geschätzt</option><option value="measured">Gewogen</option></select></label><label>Auftrag<select name="customer_order_uuid"><option value="">Nicht zugeordnet</option>${this.options(d.orders.filter(o=>!o.archived).map(o=>[o.id,o.title]),null)}</select></label>`;
-        this.editor('Beobachteten Druck prüfen',fields,f=>this.action('reconcile_observed',{job_uuid:id,spool_uuid:f.get('spool_uuid'),slot:f.get('slot'),consumed_mg:gramsToMg(f.get('grams')),outcome:f.get('outcome'),quality:f.get('quality'),customer_order_uuid:f.get('customer_order_uuid')||null,revision,request_key:key()}));
+        const currentJob=d.jobs?.find(item=>item.uuid===id);
+        const fields=`<label>Rolle<select name="spool_uuid">${this.options(d.spools.filter(s=>s.status!=='archived').map(s=>[s.uuid,rollDisplayName(s)+' · '+this.grams(s.remaining_mg)+' g']),currentJob?.primary_spool_uuid||null)}</select></label><label>Slot<select name="slot">${this.options(d.slots.map(s=>[s.id,s.id]),'A1')}</select></label>`+this.field('grams','Verbrauch der ersten Rolle (g, gemessen oder bewusst geschätzt)', '', 'text',true)+`<label>Ergebnis<select name="outcome"><option value="completed">Abgeschlossen</option><option value="failed">Fehlgeschlagen</option></select></label><label>Verbrauchsqualität<select name="quality"><option value="estimated">Geschätzt</option><option value="measured">Gewogen</option></select></label><label>Auftrag<select name="customer_order_uuid"><option value="">Nicht zugeordnet</option>${this.options(d.orders.filter(o=>!o.archived).map(o=>[o.id,o.title]),null)}</select></label>`;
+        const successor=
+          `<label>Nachfolgerrolle (optional)<select name="successor_spool_uuid"><option value="">Keine zweite Rolle</option>${this.options(d.spools.filter(s=>s.status!=='archived').map(s=>[s.uuid,rollDisplayName(s)+' · '+this.grams(s.remaining_mg)+' g']),currentJob?.successor_spool_uuid||null)}</select></label>`
+          +this.field('successor_grams','Verbrauch der Nachfolgerrolle (g)', '', 'text',false);
+        const requestKey=key();
+        this.editor('Beobachteten Druck prüfen',fields+successor+
+          '<p class="note">Nur Mengen buchen, die noch nicht vom Bestand abgezogen wurden. Ohne zweite Rolle bleibt die Buchung einrollig.</p>',f=>{
+          const data={job_uuid:id,spool_uuid:f.get('spool_uuid'),slot:f.get('slot'),consumed_mg:gramsToMg(f.get('grams')),outcome:f.get('outcome'),quality:f.get('quality'),customer_order_uuid:f.get('customer_order_uuid')||null,revision,request_key:requestKey};
+          const replacement=f.get('successor_spool_uuid'), grams=String(f.get('successor_grams')||'').trim();
+          if (replacement) {
+            if (replacement===data.spool_uuid || !grams) throw new Error('Wähle eine andere Nachfolgerrolle und gib ihren Verbrauch an (auch 0 g ist möglich).');
+            data.successor_spool_uuid=replacement;
+            data.successor_consumed_mg=gramsToMg(grams);
+            data.confirmed=true;
+          } else if (grams) throw new Error('Wähle zur angegebenen Menge eine Nachfolgerrolle.');
+          return this.action('reconcile_observed',data);
+        },{submitLabel:'Verbrauch buchen'});
       }
     } catch(err) {
       this.message=this.error(err);

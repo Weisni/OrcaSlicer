@@ -6,6 +6,7 @@
 #include <exception>
 
 #include "HaMaterialSource.hpp"
+#include "HaStockOverride.hpp"
 #include "HaMaterialProfile.hpp"
 #include "PrintConfig.hpp"
 #include <cstdint>
@@ -222,7 +223,7 @@ inline std::vector<Resolved> preflight(const std::vector<Binding> &bindings, con
     const nlohmann::json &snapshot, const std::string &source, const std::string &paired_device,
     const std::string &target_device, const std::vector<LiveSlot> &live,
     const std::string &reserved_job_uuid = {}, const std::set<size_t> &manual_external = {},
-    bool allow_unmapped = false)
+    bool allow_unmapped = false, const std::string &approved_shortage_spool = {})
 {
     if (paired_device.empty() || paired_device != target_device)
         throw std::runtime_error("Select the physical printer paired with this HA material source");
@@ -263,11 +264,12 @@ inline std::vector<Resolved> preflight(const std::vector<Binding> &bindings, con
              !HaMaterialSource::same_material_family(device->material_type, assignment.material_type)))
             throw std::runtime_error("Sliced material, physical slot and HA roll types do not match");
         auto &total = totals[binding.spool_uuid];
-        int64_t available = spool->value("available_mg", spool->at("remaining_mg").template get<int64_t>());
+        const auto remaining = spool->at("remaining_mg").template get<int64_t>();
+        int64_t available = spool->value("available_mg", remaining);
         const auto credit = reserved.find(binding.spool_uuid);
         if (credit != reserved.end()) available += credit->second;
-        if (total + usage.estimated_mg > available)
-            throw std::runtime_error("The HA roll has insufficient available stock for this plate");
+        HaStockOverride::validate(binding.spool_uuid, slot->slot, total + usage.estimated_mg, remaining, available,
+            approved_shortage_spool, manual_external.empty() && (reserved_job_uuid.empty() || !approved_shortage_spool.empty()));
         total += usage.estimated_mg;
         return {usage.project_index, binding.spool_uuid, slot->slot, device->ams_id, device->slot_id,
             device->tray_id, usage.estimated_mg, slot->revision, assignment.color, manual};

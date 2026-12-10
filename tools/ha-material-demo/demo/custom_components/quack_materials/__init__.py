@@ -112,7 +112,7 @@ async def async_setup(hass, config):
 
     class DemoView(HomeAssistantView):
         url = '/api/quack_materials/materials'
-        extra_urls = ['/api/quack_material_demo/materials']
+        extra_urls = ['/api/quack_material_demo/materials', '/api/quack_materials/v1/materials']
         name = 'api:quack_material_demo:materials'
         requires_auth = True
 
@@ -128,7 +128,7 @@ async def async_setup(hass, config):
 
     class NativeSnapshotView(HomeAssistantView):
         url = '/api/quack_materials/native_snapshot'
-        extra_urls = ['/api/quack_material_demo/native_snapshot']
+        extra_urls = ['/api/quack_material_demo/native_snapshot', '/api/quack_materials/v1/inventory/pages']
         name = 'api:quack_material_demo:native_snapshot'
         requires_auth = True
         reader = staticmethod(native_page)
@@ -145,17 +145,20 @@ async def async_setup(hass, config):
 
     class IncrementalSyncView(NativeSnapshotView):
         url = '/api/quack_materials/sync'
-        extra_urls = ['/api/quack_material_demo/sync']
+        extra_urls = ['/api/quack_material_demo/sync', '/api/quack_materials/v1/sync']
         name = 'api:quack_material_demo:sync'
         reader = staticmethod(sync)
 
     class ActionView(HomeAssistantView):
         url = '/api/quack_materials/action/{action}'
-        extra_urls = ['/api/quack_material_demo/action/{action}']
+        extra_urls = ['/api/quack_material_demo/action/{action}', '/api/quack_materials/v1/inventory/commands/{action}']
         name = 'api:quack_material_demo:action'
         requires_auth = True
 
         async def post(self, request, action):
+            return await self.apply(request, action)
+
+        async def apply(self, request, action, bind=lambda data: data):
             user=request.get('hass_user')
             if not (may_read(user,allowed) if action=='label' else may_write(user,allowed,action)):
                 return self.json({'error': 'Inventory write access denied'}, status_code=403)
@@ -165,7 +168,7 @@ async def async_setup(hass, config):
                 length=getattr(request,'content_length',None)
                 limit=2000000 if action in ('provider_apply','native_apply') else 1000000
                 if length is not None and not 0<length<=limit: raise ValueError('Request exceeds limit')
-                data = await request.json()
+                data = bind(await request.json())
                 if len(json.dumps(data).encode())>limit: raise ValueError('Request exceeds limit')
                 if assignment and action != 'label':
                     async with assignment.lock:
@@ -187,9 +190,67 @@ async def async_setup(hass, config):
             except (ValueError, KeyError, TypeError):
                 return self.json({'error': 'Invalid inventory request'}, status_code=400)
 
+    class RestPrintTransitionView(HomeAssistantView):
+        url = '/api/quack_materials/v1/print-jobs/{job_uuid}/transitions/{command}'
+        name = 'api:quack_materials:v1:print_transition'
+        requires_auth = True
+
+        async def post(self, request, job_uuid, command):
+            from .rest_v1 import bind_transition
+            return await ActionView().apply(request, 'provider_job',
+                lambda data: bind_transition(job_uuid, command, data))
+
+    class RestObservedSettlementView(HomeAssistantView):
+        url = '/api/quack_materials/v1/print-jobs/{job_uuid}/settlements'
+        name = 'api:quack_materials:v1:observed_settlement'
+        requires_auth = True
+
+        async def post(self, request, job_uuid):
+            from .rest_v1 import bind_observed_settlement
+            return await ActionView().apply(request, 'reconcile_observed',
+                lambda data: bind_observed_settlement(job_uuid, data))
+
+    class RestCapabilitiesView(HomeAssistantView):
+        url = '/api/quack_materials/v1/capabilities'
+        name = 'api:quack_materials:v1:capabilities'
+        requires_auth = True
+
+        async def get(self, request):
+            if not may_read(request.get('hass_user'), allowed):
+                return self.json({'error': 'Inventory access denied'}, status_code=403)
+            return self.json({'api_version': 1, 'legacy_routes': True,
+                'resource_print_transitions': True, 'rollover_preview': True,
+                'observed_rollover_settlement': True, 'stockless_print': True, 'rollover_reservation': False})
+
+    class RestRolloverPreviewView(HomeAssistantView):
+        url = '/api/quack_materials/v1/stock-plans/preview'
+        name = 'api:quack_materials:v1:stock_preview'
+        requires_auth = True
+
+        async def post(self, request):
+            from .rest_v1 import preview_rollover
+            from .rollover_plan import RolloverPlanError
+            if not may_read(request.get('hass_user'), allowed):
+                return self.json({'error': 'Inventory access denied'}, status_code=403)
+            try:
+                length = getattr(request, 'content_length', None)
+                if length is not None and (type(length) is not int or not 1 <= length <= 4096):
+                    raise ValueError('Invalid stock plan request')
+                data = await request.json()
+                if len(json.dumps(data, allow_nan=False).encode()) > 4096:
+                    raise ValueError('Invalid stock plan request')
+                result = await hass.async_add_executor_job(preview_rollover, store, data)
+                return self.json(result)
+            except RolloverPlanError as error:
+                return self.json({'error': str(error), 'code': error.code}, status_code=409)
+            except Conflict as error:
+                return self.json({'error': str(error), 'code': 'stale_revision'}, status_code=409)
+            except (ValueError, KeyError, TypeError):
+                return self.json({'error': 'Invalid stock plan request', 'code':'invalid_request'}, status_code=400)
+
     class InventoryView(HomeAssistantView):
         url = '/api/quack_materials/inventory'
-        extra_urls = ['/api/quack_material_demo/inventory']
+        extra_urls = ['/api/quack_material_demo/inventory', '/api/quack_materials/v1/inventory']
         name = 'api:quack_material_demo:inventory'
         requires_auth = True
 
@@ -198,6 +259,7 @@ async def async_setup(hass, config):
             if not may_read(user,allowed): return self.json({'error':'Inventory access denied'},status_code=403)
             data=await hass.async_add_executor_job(store.management_snapshot)
             data['can_edit']=bool(user and user.is_admin)
+            data['rest_v1_routes']=True
             if preheat_runtime is not None and job_preheat_enabled:
                 data['job_preheats'] = await hass.async_add_executor_job(preheat_runtime.core.summaries)
             if assignment and data['can_edit']:
@@ -215,7 +277,7 @@ async def async_setup(hass, config):
 
     class PreheatView(HomeAssistantView):
         url = '/api/quack_materials/preheat/{job_uuid}'
-        extra_urls = ['/api/quack_material_demo/preheat/{job_uuid}']
+        extra_urls = ['/api/quack_material_demo/preheat/{job_uuid}', '/api/quack_materials/v1/print-jobs/{job_uuid}/preheat']
         name = 'api:quack_materials:preheat'
         requires_auth = True
 
@@ -232,7 +294,7 @@ async def async_setup(hass, config):
 
     class PreheatCommandView(HomeAssistantView):
         url = '/api/quack_materials/preheat/{job_uuid}/{command}'
-        extra_urls = ['/api/quack_material_demo/preheat/{job_uuid}/{command}']
+        extra_urls = ['/api/quack_material_demo/preheat/{job_uuid}/{command}', '/api/quack_materials/v1/print-jobs/{job_uuid}/preheat/{command}']
         name = 'api:quack_materials:preheat_command'
         requires_auth = True
 
@@ -270,7 +332,7 @@ async def async_setup(hass, config):
 
     class ManualPreheatView(HomeAssistantView):
         url = '/api/quack_materials/manual_preheat'
-        extra_urls = ['/api/quack_material_demo/manual_preheat']
+        extra_urls = ['/api/quack_material_demo/manual_preheat', '/api/quack_materials/v1/manual-preheat']
         name = 'api:quack_materials:manual_preheat'
         requires_auth = True
 
@@ -287,7 +349,7 @@ async def async_setup(hass, config):
 
     class ManualPreheatCommandView(HomeAssistantView):
         url = '/api/quack_materials/manual_preheat/{command}'
-        extra_urls = ['/api/quack_material_demo/manual_preheat/{command}']
+        extra_urls = ['/api/quack_material_demo/manual_preheat/{command}', '/api/quack_materials/v1/manual-preheat/{command}']
         name = 'api:quack_materials:manual_preheat_command'
         requires_auth = True
 
@@ -316,7 +378,7 @@ async def async_setup(hass, config):
 
     class ProfileView(HomeAssistantView):
         url = '/api/quack_materials/profile'
-        extra_urls = ['/api/quack_material_demo/profile']
+        extra_urls = ['/api/quack_material_demo/profile', '/api/quack_materials/v1/profiles']
         name = 'api:quack_material_demo:profile'
         requires_auth = True
         reader = staticmethod(profile)
@@ -333,13 +395,13 @@ async def async_setup(hass, config):
 
     class ProfileContentView(ProfileView):
         url = '/api/quack_materials/profile_content'
-        extra_urls = ['/api/quack_material_demo/profile_content']
+        extra_urls = ['/api/quack_material_demo/profile_content', '/api/quack_materials/v1/profile-content']
         name = 'api:quack_material_demo:profile_content'
         reader = staticmethod(profile_content)
 
     class AccountingView(HomeAssistantView):
         url = '/api/quack_materials/accounting'
-        extra_urls = ['/api/quack_material_demo/accounting']
+        extra_urls = ['/api/quack_material_demo/accounting', '/api/quack_materials/v1/accounting']
         name = 'api:quack_material_demo:accounting'
         requires_auth = True
 
@@ -355,7 +417,7 @@ async def async_setup(hass, config):
 
     class RecoveryView(HomeAssistantView):
         url = '/api/quack_materials/recovery'
-        extra_urls = ['/api/quack_material_demo/recovery']
+        extra_urls = ['/api/quack_material_demo/recovery', '/api/quack_materials/v1/recovery']
         name = 'api:quack_material_demo:recovery'
         requires_auth = True
 
@@ -456,6 +518,10 @@ async def async_setup(hass, config):
     hass.http.register_view(PreheatCommandView())
     hass.http.register_view(ManualPreheatView())
     hass.http.register_view(ManualPreheatCommandView())
+    hass.http.register_view(RestPrintTransitionView())
+    hass.http.register_view(RestCapabilitiesView())
+    hass.http.register_view(RestObservedSettlementView())
+    hass.http.register_view(RestRolloverPreviewView())
     await hass.http.async_register_static_paths([
         StaticPathConfig('/quack-materials/card.js', str(Path(__file__).with_name('card.js')), False),
         StaticPathConfig('/quack-materials/inventory.js', str(Path(__file__).with_name('inventory.js')), False),

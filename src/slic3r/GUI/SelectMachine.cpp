@@ -6,6 +6,7 @@
 #include "libslic3r/Thread.hpp"
 #include "libslic3r/Color.hpp"
 #include "FilamentBitmapUtils.hpp"
+#include "ReplacementRollDialog.hpp"
 #include "GUI.hpp"
 #include "GUI_App.hpp"
 #include "GUI_Preview.hpp"
@@ -94,6 +95,7 @@
 #include "slic3r/GUI/MsgDialog.hpp"
 #include "slic3r/GUI/Jobs/Worker.hpp"
 #include <wx/arrstr.h>
+#include <wx/choicdlg.h>
 #include "slic3r/GUI/Auxiliary.hpp"
 #include <cstring>
 #include "libslic3r/PrintBase.hpp"
@@ -3884,7 +3886,50 @@ void SelectMachineDialog::on_send_print()
                     uses.push_back({size_t(usage.filament_index),usage.material_type,usage.estimated_weight_mg});
                 }
                 const auto external = HaMaterialPrint::external_indices(m_ams_mapping_result, m_ext_change_assist);
-                ha_ticket = HaMaterialPrint::prepare(*usage_config,count,uses,obj_,external);
+                try {
+                    ha_ticket = HaMaterialPrint::prepare(*usage_config,count,uses,obj_,external);
+                } catch (const HaStockOverride::Shortage &shortage) {
+                    const auto snapshot = HaMaterialProvider::snapshot();
+                    if (!snapshot.value("capabilities", nlohmann::json::object()).value("stockless_print_v1", false))
+                        throw std::runtime_error(_u8L("Update the Quack Materials integration before printing without stock tracking."));
+                    const auto warning = wxString::Format(
+                        _L("Slot %s has %.1f g available; at least %.1f g are needed. Start on the current roll and have a matching replacement ready. No stock is automatically booked. Choose an optional successor to review the two quantities after printing."),
+                        from_u8(shortage.slot), shortage.available_mg / 1000.0, shortage.required_mg / 1000.0);
+                    std::vector<ReplacementRollChoice> choices{
+                        {_L("Do not start this print"), {}},
+                        {_L("Skip stock tracking for this print"), {}}};
+                    std::vector<std::string> candidates;
+                    const auto &spools = snapshot.at("spools");
+                    const auto first = std::find_if(spools.begin(),spools.end(),[&](const auto &row) {
+                        return row.at("uuid") == shortage.spool;
+                    });
+                    if (uses.size() == 1 && first != spools.end() && first->value("diameter_mm",0.0) > 0) {
+                        for (const auto &row : spools) {
+                            if (row.at("uuid") == shortage.spool || row.value("status","active") != "active" ||
+                                row.at("material_type") != first->at("material_type") ||
+                                row.value("diameter_mm",0.0) != first->value("diameter_mm",0.0))
+                                continue;
+                            const auto available = row.value("available_mg",int64_t(0));
+                            if (available < shortage.required_mg - shortage.available_mg) continue;
+                            const auto label = row.value("manufacturer",std::string()) + " " + row.value("product",std::string());
+                            candidates.push_back(row.at("uuid").get<std::string>());
+                            choices.push_back({wxString::Format(_L("Successor: %s (%.1f g available)"),
+                                from_u8(label + " · " + candidates.back().substr(0,8)), available / 1000.0),
+                                wxColour(from_u8(row.value("color", std::string())))});
+                        }
+                    }
+                    const auto selected = choose_replacement_roll(this, warning, _L("Low filament warning"),
+                                                                  std::move(choices), wxGetApp().dark_mode());
+                    if (selected <= 0) return;
+                    ha_ticket = HaMaterialPrint::prepare(*usage_config,count,uses,obj_,external,false,shortage.spool);
+                    if (selected > 1 && static_cast<size_t>(selected - 2) < candidates.size())
+                        ha_ticket->successor = {{"primary_spool_uuid",shortage.spool},
+                            {"spool_uuid",candidates.at(static_cast<size_t>(selected - 2))},{"estimated_mg",shortage.required_mg}};
+                    if (std::none_of(ha_ticket->expected.begin(),ha_ticket->expected.end(),[&](const auto &row) {
+                            return row.spool_uuid == shortage.spool && row.slot == shortage.slot;
+                        }))
+                        throw std::runtime_error("The confirmed HA roll moved to another slot; reopen the print dialog");
+                }
                 context.fixed_allocations.emplace();
                 for (const auto &row : ha_ticket->expected)
                     context.fixed_allocations->push_back({row.spool_uuid,int(row.project_index),row.estimated_mg});
@@ -3895,7 +3940,9 @@ void SelectMachineDialog::on_send_print()
                     HaInventoryAuthority::refresh_current();
                 };
             }
-            if (context.usages.empty()) {
+            if (ha_ticket && ha_ticket->without_stock_tracking()) {
+                m_inventory_job_id.clear();
+            } else if (context.usages.empty()) {
                 if (wxMessageBox(
                         _L("QuackSlicer could not determine per-filament usage for this file. Continue printing without inventory tracking?"),
                         _L("Filament inventory"), wxYES_NO | wxNO_DEFAULT | wxICON_WARNING,
@@ -3933,11 +3980,14 @@ void SelectMachineDialog::on_send_print()
 
     Enable_Send_Button(false);
 
-    const auto discard_pre_dispatch_inventory = [this] {
+    const auto discard_pre_dispatch_inventory = [this,&ha_ticket] {
         if (m_inventory_job_id.empty())
             return;
         try {
-            wxGetApp().filament_inventory().store().discard_job(m_inventory_job_id);
+            if (ha_ticket)
+                HaMaterialPrint::release_before_dispatch(*ha_ticket,m_inventory_job_id);
+            else
+                wxGetApp().filament_inventory().store().discard_job(m_inventory_job_id);
         } catch (const std::exception &error) {
             BOOST_LOG_TRIVIAL(error)
                 << "Could not release pre-dispatch filament reservation: " << error.what();

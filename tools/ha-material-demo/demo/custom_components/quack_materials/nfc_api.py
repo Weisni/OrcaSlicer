@@ -37,7 +37,7 @@ async def async_setup_nfc(hass, inventory, optional_nfc_scan=None):
 
     class NfcView(HomeAssistantView):
         url = '/api/quack_materials/nfc/{action}'
-        extra_urls = ['/api/quack_material_demo/nfc/{action}']
+        extra_urls = ['/api/quack_material_demo/nfc/{action}', '/api/quack_materials/v1/nfc/{action}']
         name = 'api:quack_material_demo:nfc'
         requires_auth = True
 

@@ -71,6 +71,8 @@ class Store(Lifecycle, NativeBridge, Pilot, ExplicitSync, Provider, Consumption)
                 CREATE TABLE IF NOT EXISTS provider_dispatch(job_uuid TEXT PRIMARY KEY REFERENCES jobs(uuid),
                     printer_id TEXT NOT NULL,status TEXT NOT NULL,print_name TEXT NOT NULL,
                     bindings TEXT NOT NULL,updated_at TEXT NOT NULL);
+                CREATE TABLE IF NOT EXISTS stockless_print_attempts(
+                    job_uuid TEXT PRIMARY KEY REFERENCES jobs(uuid), bindings TEXT NOT NULL);
                 CREATE TABLE IF NOT EXISTS material_profiles(spool_uuid TEXT PRIMARY KEY REFERENCES spools(uuid),
                     payload TEXT NOT NULL);
                 CREATE TABLE IF NOT EXISTS material_profile_variants(spool_uuid TEXT NOT NULL REFERENCES spools(uuid),
@@ -121,6 +123,13 @@ class Store(Lifecycle, NativeBridge, Pilot, ExplicitSync, Provider, Consumption)
                 if not provider:
                     source = db.execute('SELECT source FROM origins WHERE job_uuid=?', (job['uuid'],)).fetchone()
                     job['source'] = source['source'] if source else 'simulation'
+                    attempt = db.execute('SELECT bindings FROM stockless_print_attempts WHERE job_uuid=?',(job['uuid'],)).fetchone()
+                    if attempt:
+                        job['stockless_attempt'] = True
+                        successor = json.loads(attempt['bindings']).get('successor')
+                        if successor:
+                            job['primary_spool_uuid'] = successor['primary_spool_uuid']
+                            job['successor_spool_uuid'] = successor['spool_uuid']
                     link=db.execute('SELECT order_uuid FROM joblinks WHERE job_uuid=?',(job['uuid'],)).fetchone()
                     job['customer_order_uuid']=link['order_uuid'] if link else None
                 job['allocations'] = json.loads(job['allocations'])
@@ -144,6 +153,7 @@ class Store(Lifecycle, NativeBridge, Pilot, ExplicitSync, Provider, Consumption)
                         provider_api_version=1,provider_printer_id=self.settings.get('provider_printer_id'),
                         manual_external_mapping=bool(self.settings.get('provider_printer_id')) and 'EXT' in self.active_slots,
                         job_preheat_enabled=getattr(self,'preheat',None) is not None,
+                        stockless_print_enabled=bool(self.settings.get('provider_printer_id')),
                         manual_preheat_enabled=getattr(self,'preheat_guard',None) is not None and self.settings.get('manual_preheat_enabled',False) is True,
                         captured_at=now(), captured_unix=int(time.time()), spools=spools, slots=slots)
             if provider:

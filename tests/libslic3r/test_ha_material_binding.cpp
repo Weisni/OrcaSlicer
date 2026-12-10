@@ -485,3 +485,29 @@ TEST_CASE("Native preset switching treats verified HA broadcasts as unchanged an
     expanded.config.set_key_value("filament_flow_ratio", new ConfigOptionFloats{0.98, 0.98});
     CHECK(PresetCollection::is_dirty(&expanded, &unverified));
 }
+
+TEST_CASE("HA stock confirmation is scoped to the physical rest roll", "[HaMaterialBinding]")
+{
+    const auto snapshot = binding_snapshot();
+    const std::vector<Usage> uses{{0,"PLA",11000}};
+    const auto run = [&](const std::string &approved, const auto &state, const auto &slots) {
+        return preflight(bindings(), uses, state, source, "P2S", "P2S", slots, {}, {}, false, approved);
+    };
+    CHECK_THROWS_AS(run({}, snapshot, live_slots()), Slic3r::HaStockOverride::Shortage);
+    CHECK_THROWS(run(roll_b, snapshot, live_slots()));
+    const auto resolved = run(roll_a, snapshot, live_slots());
+    REQUIRE(resolved.size() == 1);
+    CHECK(resolved[0].spool_uuid == roll_a);
+    CHECK(resolved[0].estimated_mg == 11000);
+    CHECK(resolved[0].tray_id == 128);
+
+    auto changed = snapshot;
+    changed["spools"][0]["available_mg"] = 9000;
+    CHECK_THROWS(run(roll_a, changed, live_slots()));
+    changed = snapshot;
+    changed["spools"][0]["status"] = "archived";
+    CHECK_THROWS(run(roll_a, changed, live_slots()));
+    auto missing = live_slots();
+    missing[0].present = false;
+    CHECK_THROWS(run(roll_a, snapshot, missing));
+}

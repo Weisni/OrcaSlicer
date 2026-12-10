@@ -126,36 +126,101 @@ class Pilot:
 
     def reconcile_observed(self,request):
         from .store import Conflict,weight
-        key=request['request_key'];fingerprint=json.dumps(request,sort_keys=True)
-        amount=weight(request['consumed_mg']);outcome=request['outcome'];quality=request['quality']
-        if outcome not in ('completed','failed') or quality not in ('estimated','measured'):raise ValueError('Explicit outcome and quantity quality required')
+        key = request['request_key']
+        # Legacy single-roll callers could include an unused confirmation
+        # marker. Normalize it for new receipts and accept either historical form.
+        is_rollover = 'successor_spool_uuid' in request or 'successor_consumed_mg' in request
+        canonical = request if is_rollover else {k:v for k,v in request.items() if k != 'confirmed'}
+        fingerprint = json.dumps(canonical,sort_keys=True)
+        amount = weight(request['consumed_mg'])
+        outcome, quality = request['outcome'], request['quality']
+        if outcome not in ('completed','failed') or quality not in ('estimated','measured'):
+            raise ValueError('Explicit outcome and quantity quality required')
         with self.connection() as db:
             db.execute('BEGIN IMMEDIATE')
-            prior=db.execute('SELECT * FROM receipts WHERE request_key=?',(key,)).fetchone()
+            prior = db.execute('SELECT * FROM receipts WHERE request_key=?',(key,)).fetchone()
             if prior:
-                if prior['payload']!=fingerprint:raise Conflict('Reconciliation key reused')
+                stored = prior['payload']
+                if not is_rollover:
+                    stored = next((fingerprint for confirmed in (True,False,None)
+                                   if stored == json.dumps(dict(canonical,confirmed=confirmed),sort_keys=True)),stored)
+                if stored != fingerprint:
+                    raise Conflict('Reconciliation key reused')
                 return json.loads(prior['result'])
-            if request.get('revision')!=self._revision(db):raise Conflict('HA changed; reload before reconciliation')
-            job=db.execute('SELECT * FROM jobs WHERE uuid=?',(request['job_uuid'],)).fetchone()
-            origin=db.execute('SELECT source FROM origins WHERE job_uuid=?',(request['job_uuid'],)).fetchone()
-            if not job or not origin or origin['source']!='printer_observation' or job['state']!='needs_review' or job['settlement']:raise Conflict('Only an unsettled terminal observed attempt can be reconciled')
-            roll=db.execute('SELECT * FROM spools WHERE uuid=?',(request['spool_uuid'],)).fetchone()
-            if not roll:raise ValueError('Unknown roll UUID')
-            meta=json.loads(roll['data']);self._assert_unreserved(db,roll['uuid'])
-            if meta.get('status')=='archived' or amount>roll['remaining_mg']:raise Conflict('Archived roll or insufficient stock')
-            order=request.get('customer_order_uuid')
+            if request.get('revision') != self._revision(db):
+                raise Conflict('HA changed; reload before reconciliation')
+            job = db.execute('SELECT * FROM jobs WHERE uuid=?',(request['job_uuid'],)).fetchone()
+            origin = db.execute('SELECT source FROM origins WHERE job_uuid=?',(request['job_uuid'],)).fetchone()
+            stockless = db.execute('SELECT 1 FROM stockless_print_attempts WHERE job_uuid=?',
+                                   (request['job_uuid'],)).fetchone()
+            if stockless:
+                dispatch = db.execute('SELECT status FROM provider_dispatch WHERE job_uuid=?',
+                                      (request['job_uuid'],)).fetchone()
+                seen = any(json.loads(row['data']).get('uuid') == request['job_uuid']
+                           and json.loads(row['data']).get('outcome') in ('finish','failed')
+                           for row in db.execute("SELECT data FROM events WHERE kind='observed_terminal'"))
+                stockless = bool(dispatch and dispatch['status'] == 'terminal' and seen)
+            if (not job or not origin or (origin['source'] != 'printer_observation' and not stockless)
+                    or job['state'] != 'needs_review' or job['settlement']):
+                raise Conflict('Only an unsettled terminal observed attempt can be reconciled')
+            selections = [(request['spool_uuid'], amount)]
+            if 'successor_spool_uuid' in request or 'successor_consumed_mg' in request:
+                if request.get('confirmed') is not True:
+                    raise ValueError('Explicitly confirm consumption from both rolls')
+                second = request.get('successor_spool_uuid')
+                if ('successor_consumed_mg' not in request or not isinstance(second, str)
+                        or not second or second == request['spool_uuid']):
+                    raise ValueError('The successor must be a different physical roll')
+                selections.append((second,weight(request['successor_consumed_mg'])))
+            rows = []
+            for ident, consumed in selections:
+                stock = db.execute('SELECT * FROM spools WHERE uuid=?',(ident,)).fetchone()
+                if not stock:
+                    raise ValueError('Unknown roll UUID')
+                meta = json.loads(stock['data'])
+                if consumed > 0 or len(selections) == 1:
+                    self._assert_unreserved(db,ident)
+                if meta.get('status') == 'archived' or consumed > stock['remaining_mg']:
+                    raise Conflict('Archived roll or insufficient stock')
+                rows.append((stock, meta, consumed))
+            if len(rows) == 2:
+                from decimal import Decimal, InvalidOperation
+                def material(meta):
+                    try:
+                        return meta['material_type'].strip().casefold(), Decimal(str(meta.get('diameter_mm',0)))
+                    except (AttributeError, InvalidOperation):
+                        raise ValueError('Stored filament material or diameter is invalid') from None
+                first_material, second_material = [material(meta) for _,meta,_ in rows]
+                if (first_material != second_material or not first_material[1].is_finite()
+                        or first_material[1] <= 0):
+                    raise Conflict('Use the same filament type and diameter for the successor')
+            order = request.get('customer_order_uuid')
             if order:
-                row=db.execute("SELECT data FROM bridge WHERE id='native'").fetchone()
-                if not row or not any(o['id']==order for o in json.loads(row['data'])['tables']['customer_orders']):raise ValueError('Unknown order')
+                row = db.execute("SELECT data FROM bridge WHERE id='native'").fetchone()
+                if not row or not any(o['id'] == order for o in json.loads(row['data'])['tables']['customer_orders']):
+                    raise ValueError('Unknown order')
                 db.execute('INSERT OR REPLACE INTO joblinks VALUES (?,?)',(job['uuid'],order))
-            allocation={'slot':request.get('slot','unassigned'),'spool_uuid':roll['uuid'],'weight_mg':amount,'material_preset':meta['material_preset'],'color':meta['color'],'binding_revision':0}
-            settlement={'outcome':outcome,'quality':quality,'consumption':{roll['uuid']:amount}}
-            remaining=roll['remaining_mg']-amount;meta['weight_quality']=quality
-            if not remaining:meta['status']='empty';db.execute('UPDATE slots SET spool_uuid=NULL,revision=revision+1 WHERE spool_uuid=?',(roll['uuid'],))
-            db.execute('UPDATE spools SET data=?,remaining_mg=? WHERE uuid=?',(json.dumps(meta),remaining,roll['uuid']))
-            db.execute('UPDATE jobs SET allocations=?,settlement=?,state=?,updated_at=? WHERE uuid=?',(json.dumps([allocation]),json.dumps(settlement),outcome,stamp(),job['uuid']))
-            self.event(db,'job_settlement',{'uuid':job['uuid'],'settlement':settlement})
-            result={'uuid':job['uuid'],'state':outcome};db.execute('INSERT INTO receipts VALUES (?,?,?)',(key,fingerprint,json.dumps(result)))
+            allocations, consumption = [], {}
+            for stock, meta, consumed in rows:
+                ident = stock['uuid']
+                allocations.append(dict(slot=request.get('slot','unassigned'), spool_uuid=ident,
+                    weight_mg=consumed, material_preset=meta['material_preset'], color=meta['color'],
+                    binding_revision=0))
+                consumption[ident] = consumed
+                if consumed == 0 and len(rows) == 2:
+                    continue
+                remaining = stock['remaining_mg'] - consumed
+                meta['weight_quality'] = quality
+                if not remaining:
+                    meta['status'] = 'empty'
+                    db.execute('UPDATE slots SET spool_uuid=NULL,revision=revision+1 WHERE spool_uuid=?',(ident,))
+                db.execute('UPDATE spools SET data=?,remaining_mg=? WHERE uuid=?',(json.dumps(meta),remaining,ident))
+            settlement = dict(outcome=outcome,quality=quality,consumption=consumption)
+            db.execute('UPDATE jobs SET allocations=?,settlement=?,state=?,updated_at=? WHERE uuid=?',
+                       (json.dumps(allocations),json.dumps(settlement),outcome,stamp(),job['uuid']))
+            self.event(db,'job_settlement',dict(uuid=job['uuid'],settlement=settlement))
+            result = dict(uuid=job['uuid'],state=outcome)
+            db.execute('INSERT INTO receipts VALUES (?,?,?)',(key,fingerprint,json.dumps(result)))
             return result
 
     def label_payload(self,spool_uuid,target='web'):

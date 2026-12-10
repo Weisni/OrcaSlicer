@@ -10,7 +10,7 @@ from .incremental_sync import sync
 CAPABILITIES = dict(native_apply_fields=True, provider_delta=True,
                     native_snapshot_pages=True, provider_materials_view=True, material_profiles_v1=True,
                     material_profile_variants_v1=True)
-CAPABILITIES.update(incremental_sync_v1=True, immutable_profile_content_v1=True)
+CAPABILITIES.update(incremental_sync_v1=True, immutable_profile_content_v1=True, rest_v1_routes=True)
 PAGE_BYTES = 192 * 1024
 NATIVE_CACHE_BYTES = 64 * 1024 * 1024
 
@@ -40,12 +40,15 @@ def _capabilities(snapshot):
         capability = mode + '_preheat_v1'
         if enabled is True or enabled is None and snapshot.get('capabilities', {}).get(capability) is True:
             capabilities[capability] = True
+    enabled = snapshot.get('stockless_print_enabled')
+    if enabled is True or enabled is None and snapshot.get('capabilities', {}).get('stockless_print_v1') is True:
+        capabilities['stockless_print_v1'] = True
     return capabilities
 
 
 def provider_view(snapshot):
     """Keep the material selection envelope independent of ledger history size."""
-    result = {key: value for key, value in snapshot.items() if key not in ('jobs', 'native_bundle', 'orders', 'job_preheat_enabled', 'manual_preheat_enabled')}
+    result = {key: value for key, value in snapshot.items() if key not in ('jobs', 'native_bundle', 'orders', 'job_preheat_enabled', 'manual_preheat_enabled', 'stockless_print_enabled')}
     result['spools'] = [dict(spool, material_profile=profile_summary(spool.get('material_profile')),
         material_profile_variants={key: profile_summary(value) for key, value in spool.get('material_profile_variants', {}).items()})
                         for spool in snapshot['spools']]
@@ -91,6 +94,7 @@ def materials(store, query):
     result['capabilities'] = _capabilities(result)
     result.pop('job_preheat_enabled', None)
     result.pop('manual_preheat_enabled', None)
+    result.pop('stockless_print_enabled', None)
     return result
 
 

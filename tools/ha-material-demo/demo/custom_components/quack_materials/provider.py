@@ -353,6 +353,7 @@ class Provider:
             lifecycle_changed=not old or old_balance!=balances[ident] or any(old.get(f)!=s.get(f) for f in ('status','nominal_capacity_mg'))
             if lifecycle_changed and (weight(balances[ident])>s['nominal_capacity_mg'] or s['status']=='empty' and balances[ident] or s['status']=='active' and not balances[ident]):
                 raise ValueError('Roll stock contradicts capacity or status')
+        stockless_ids = {row['job_uuid'] for row in db.execute('SELECT job_uuid FROM stockless_print_attempts')}
         job_keys=set()
         for j in jobs.values():
             identity(j['id']);text(j['job_name']);text(j['idempotency_key'],256)
@@ -360,6 +361,8 @@ class Provider:
             job_keys.add(j['idempotency_key'])
             if j['state'] not in OPEN|TERMINAL:raise ValueError('Invalid native job state')
             old=before['print_jobs'].get((j['id'],))
+            if j['id'] in stockless_ids and (not old or normalized('print_jobs', old, True) != normalized('print_jobs', j, True)):
+                raise Conflict('Stockless print lifecycle is managed by the HA attempt')
             if old:
                 if old['idempotency_key']!=j['idempotency_key']:raise Conflict('Job identity is immutable')
                 if old['state'] in TERMINAL and old['state']!=j['state']:raise Conflict('Settled jobs cannot reopen')
@@ -389,6 +392,8 @@ class Provider:
             amount=weight(a['estimated_weight_mg'])
             if not amount:raise ValueError('Positive reservation required')
             job=jobs[a['job_id']]; old=before['allocations'].get((a['id'],))
+            if a['job_id'] in stockless_ids and (not old or normalized('allocations', old, True) != normalized('allocations', a, True)):
+                raise Conflict('A stockless print cannot acquire native stock allocations')
             if old and old['job_id']!=a['job_id']:raise Conflict('Allocation job identity is immutable')
             old_job=before['print_jobs'].get((a['job_id'],))
             if not old and old_job and old_job['state']!='reserved':raise Conflict('Cannot append allocations to a started or settled job')
@@ -509,6 +514,96 @@ class Provider:
             db.execute('INSERT INTO receipts VALUES (?,?,?)',(key,digest(fingerprint),json.dumps(result)))
             return result
 
+    @staticmethod
+    def _assert_dispatch_idle(db):
+        from .store import Conflict
+        if db.execute("SELECT 1 FROM provider_dispatch WHERE status IN ('prepared','accepted','uncertain','observing')").fetchone():
+            raise Conflict('Another dispatch requires completion or review')
+        observed = db.execute("SELECT state,job_uuid FROM observations WHERE provider='duck-poop'").fetchone()
+        if observed and (observed['job_uuid'] or observed['state'] in ('prepare','running','pause')):
+            raise Conflict('Printer observer is busy')
+
+    def _stockless_bindings(self, db, bindings):
+        from .store import Conflict
+        if not isinstance(bindings, list) or not 1 <= len(bindings) <= 64:
+            raise ValueError('Provide the mounted filament bindings for this print')
+        slots = {row['id']: row for row in db.execute('SELECT * FROM slots') if row['id'] in self.active_slots}
+        seen = set()
+        verified = []
+        for binding in bindings:
+            if (not isinstance(binding, dict) or set(binding) != {'filament_index','spool_uuid','slot','revision'}
+                    or type(binding['filament_index']) is not int or not 0 <= binding['filament_index'] < 64
+                    or type(binding['revision']) is not int or binding['revision'] < 0
+                    or not isinstance(binding['slot'], str)):
+                raise ValueError('Invalid stockless filament binding')
+            roll = identity(binding['spool_uuid'])
+            index = binding['filament_index']
+            if index in seen:
+                raise Conflict('Duplicate project filament binding')
+            seen.add(index)
+            slot = slots.get(binding['slot'])
+            if not slot or slot['spool_uuid'] != roll or slot['revision'] != binding['revision']:
+                raise Conflict('HA slot changed; reopen the print dialog')
+            spool = db.execute('SELECT data,remaining_mg FROM spools WHERE uuid=?',(roll,)).fetchone()
+            if not spool or spool['remaining_mg'] <= 0:
+                raise Conflict('Select an active mounted roll')
+            meta = json.loads(spool['data'])
+            if meta.get('status','active') != 'active':
+                raise Conflict('Select an active mounted roll')
+            verified.append(dict(binding, material_preset=meta['material_preset'],
+                                 material_type=meta['material_type'], color=meta['color']))
+        return sorted(verified, key=lambda row: row['filament_index'])
+
+    def _reserve_stockless(self, db, ident, data):
+        from .store import Conflict
+        required = {'printer_id','print_name','allocations','confirmed'}
+        if not required <= set(data) <= required | {'successor'} or data['confirmed'] is not True:
+            raise ValueError('Confirm a print without stock booking')
+        physical = self.settings.get('provider_printer_id')
+        if not physical or data['printer_id'] != physical:
+            raise Conflict('Physical printer identity does not match HA configuration')
+        print_name = text(data['print_name'])
+        self._assert_dispatch_idle(db)
+        bindings = self._stockless_bindings(db, data['allocations'])
+        evidence = dict(printer_id=physical,print_name=print_name,rows=bindings)
+        if 'successor' in data:
+            from .rollover_plan import RolloverPlanError, plan_rollover
+            successor = data['successor']
+            if not isinstance(successor, dict) or set(successor) != {'primary_spool_uuid','spool_uuid','estimated_mg'}:
+                raise ValueError('Provide the selected successor, primary and estimated mass')
+            primary, spare = identity(successor['primary_spool_uuid']), identity(successor['spool_uuid'])
+            if {row['spool_uuid'] for row in bindings} != {primary}:
+                raise Conflict('The optional successor is only available for the one confirmed primary roll')
+            snapshot = self.snapshot(db, provider=True)
+            rolls = {roll['uuid']: dict(roll, status=roll.get('status',
+                'active' if roll['remaining_mg'] > 0 else 'empty')) for roll in snapshot['spools']}
+            self._assert_unreserved(db,spare)
+            try:
+                plan = plan_rollover(successor['estimated_mg'],rolls.get(primary),rolls.get(spare))
+            except RolloverPlanError as error:
+                raise Conflict(str(error)) from error
+            if plan['mode'] != 'rollover':
+                raise Conflict('A successor is unnecessary for this estimate')
+            evidence['successor'] = successor
+        bridge = db.execute("SELECT data FROM bridge WHERE id='native'").fetchone()
+        if not bridge:
+            raise Conflict('Initialize the HA inventory before printing')
+        bundle = json.loads(bridge['data'])
+        jobs = bundle['tables']['print_jobs']
+        if any(j['id'] == ident for j in jobs):
+            raise Conflict('Print attempt already exists; retry its original request')
+        timestamp = stamp()
+        job_key = 'stockless:' + ident
+        jobs.append(dict(id=ident, idempotency_key=job_key, job_name=print_name, printer_id=physical,
+                         state='reserved', created_at=timestamp, updated_at=timestamp))
+        db.execute('INSERT INTO jobs VALUES (?,?,?,?,?,NULL,?,?)',
+                   (ident,job_key,print_name,'reserved','[]',timestamp,timestamp))
+        db.execute('INSERT INTO origins VALUES (?,?)',(ident,'quack_provider'))
+        db.execute('INSERT INTO stockless_print_attempts VALUES (?,?)',
+                   (ident,json.dumps(evidence,sort_keys=True)))
+        db.execute("UPDATE bridge SET data=? WHERE id='native'",(json.dumps(bundle),))
+        return dict(job_uuid=ident,status='reserved',printer_id=physical)
+
     def provider_job(self,request):
         from .store import Conflict
         if set(request)-{'request_key','command','job_uuid','data','response'} or not {'request_key','command','job_uuid','data'}<=set(request):raise ValueError('Invalid provider job request')
@@ -525,12 +620,34 @@ class Provider:
                 if not matches(prior['payload'],fingerprint):raise Conflict('Job request key reused')
                 result=self.snapshot(db);result['provider_job']=json.loads(prior['result'])
                 current=db.execute('SELECT status FROM provider_dispatch WHERE job_uuid=?',(ident,)).fetchone()
-                if current:result['provider_job']['status']=current['status']
+                if current:
+                    result['provider_job']['status']=current['status']
+                elif command == 'reserve_untracked':
+                    current_job = db.execute('SELECT state FROM jobs WHERE uuid=?',(ident,)).fetchone()
+                    result['provider_job']['status'] = current_job['state'] if current_job else 'discarded'
                 return provider_view(result) if response=='provider' else result
             job=db.execute('SELECT * FROM jobs WHERE uuid=?',(ident,)).fetchone()
-            if not job:raise Conflict('Reserve the job in HA first')
+            stockless=db.execute('SELECT bindings FROM stockless_print_attempts WHERE job_uuid=?',(ident,)).fetchone()
             intent=db.execute('SELECT * FROM provider_dispatch WHERE job_uuid=?',(ident,)).fetchone()
-            if command=='prepare_print':
+            if command=='reserve_untracked':
+                if job:
+                    raise Conflict('Print attempt already exists; retry its original request')
+                result = self._reserve_stockless(db, ident, data)
+            elif not job:
+                raise Conflict('Reserve the job in HA first')
+            elif command=='release_untracked':
+                if set(data) != {'confirmed'} or data['confirmed'] is not True:
+                    raise ValueError('Confirm release of the unstarted print')
+                if not stockless or intent or job['state'] != 'reserved' or job['settlement']:
+                    raise Conflict('Only an unprepared stockless attempt can be released')
+                if (db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='job_preheat'").fetchone()
+                        and db.execute("SELECT 1 FROM job_preheat WHERE job_uuid=? AND active=1",(ident,)).fetchone()):
+                    raise Conflict('Cancel the active HA preheat before releasing this attempt')
+                settlement = dict(outcome='failed',quality='estimated',consumption={},confirmation='stockless_cancelled_before_prepare')
+                db.execute('UPDATE jobs SET state=?,settlement=?,updated_at=? WHERE uuid=?',
+                           ('discarded',json.dumps(settlement,sort_keys=True),stamp(),ident))
+                result = dict(job_uuid=ident,status='discarded',printer_id=json.loads(stockless['bindings'])['printer_id'])
+            elif command=='prepare_print':
                 if set(data)-{'printer_id','allocations','print_name','preheat'}:raise ValueError('Invalid prepare data')
                 preheat=getattr(self,'preheat',None)
                 if preheat is not None and not isinstance(data.get('preheat'),dict):
@@ -544,11 +661,15 @@ class Provider:
                 if native_job.get('printer_id')!=physical:raise Conflict('Reserved job belongs to another physical printer')
                 if job['state']!='reserved' or job['settlement']:raise Conflict('Only a reserved job may be prepared')
                 if intent:raise Conflict('Dispatch is already prepared; retry its original request')
-                if db.execute("SELECT 1 FROM provider_dispatch WHERE status IN ('prepared','accepted','uncertain','observing')").fetchone():raise Conflict('Another dispatch requires completion or review')
-                observed=db.execute("SELECT state,job_uuid FROM observations WHERE provider='duck-poop'").fetchone()
-                if observed and (observed['job_uuid'] or observed['state'] in ('prepare','running','pause')):raise Conflict('Printer observer is busy')
+                self._assert_dispatch_idle(db)
                 mapped=json.loads(job['allocations'])
                 bindings=data.get('allocations')
+                if stockless:
+                    original = json.loads(stockless['bindings'])
+                    if (mapped or original['printer_id'] != physical or original['print_name'] != data.get('print_name',job['name'])
+                            or original['rows'] != self._stockless_bindings(db,bindings)):
+                        raise Conflict('Confirmed stockless print bindings changed; reopen the print dialog')
+                    mapped = original['rows']
                 if not mapped or not isinstance(bindings,list) or len(bindings)!=len(mapped):raise Conflict('Provide every reserved filament binding')
                 required_fields={'filament_index','spool_uuid','slot','revision'}
                 allowed_fields=required_fields | {'manual_external'}

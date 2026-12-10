@@ -179,7 +179,7 @@ async def setup_filament_checks(hass, store, settings, allowed):
 
     class FilamentCheckView(HomeAssistantView):
         url = '/api/quack_materials/filament_check/{ident}'
-        extra_urls = ['/api/quack_material_demo/filament_check/{ident}']
+        extra_urls = ['/api/quack_material_demo/filament_check/{ident}', '/api/quack_materials/v1/filament-checks/{ident}']
         name = 'api:quack_materials:filament_check'
         requires_auth = True
 

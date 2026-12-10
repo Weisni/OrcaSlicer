@@ -1,5 +1,7 @@
 #pragma once
 #include <string>
+#include <stdexcept>
+#include <string_view>
 #include <algorithm>
 #include <cctype>
 #include <cstddef>
@@ -80,6 +82,87 @@ std::string load_saved_token(const std::string &directory, Load load, Save save)
     return {};
 }
 
+// The persisted materials URL is a server identity, not a wire route.
+// Only these formerly used paths have defined aliases on the v1 contract.
+inline bool route_starts(const std::string &value, const std::string &prefix)
+{
+    return value.compare(0, prefix.size(), prefix) == 0;
+}
+inline bool v1_uuid(const std::string &s)
+{
+    if (s.size() != 36) return false;
+    for (std::size_t i = 0; i < s.size(); ++i) {
+        const auto c = s[i];
+        if (i == 8 || i == 13 || i == 18 || i == 23) {
+            if (c != '-') return false;
+        } else if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))) return false;
+    }
+    return true;
+}
+inline bool inventory_command(const std::string &op)
+{
+    return op == "native_apply" || op == "provider_apply" ||
+           op == "provider_delta" || op == "provider_job";
+}
+inline bool preheat_command(const std::string &op)
+{
+    return op == "request" || op == "cancel" || op == "skip" ||
+           op == "retry" || op == "extend";
+}
+inline bool v1_operation(const std::string &op, bool has_query)
+{
+    if (op == "materials" || op == "inventory" || op == "inventory/pages" ||
+        op == "profiles" || op == "profile-content" || op == "sync" ||
+        op == "accounting" || op == "recovery") return true;
+    if (has_query) return false;
+    if (op == "capabilities") return true;
+    const std::string cmd_prefix = "inventory/commands/";
+    if (route_starts(op, cmd_prefix)) return inventory_command(op.substr(cmd_prefix.size()));
+    const std::string job_prefix = "print-jobs/";
+    if (!route_starts(op, job_prefix) || op.size() <= job_prefix.size() + 36 ||
+        !v1_uuid(op.substr(job_prefix.size(), 36))) return false;
+    const auto tail = op.substr(job_prefix.size() + 36);
+    if (tail == "/preheat") return true;
+    const std::string preheat = "/preheat/";
+    if (route_starts(tail, preheat)) return preheat_command(tail.substr(preheat.size()));
+    const std::string transitions = "/transitions/";
+    if (!route_starts(tail, transitions)) return false;
+    const auto command = tail.substr(transitions.size());
+    return command == "reserve_untracked" || command == "release_untracked" ||
+           command == "prepare_print" || command == "dispatch_result" || command == "bind_external_id";
+}
+inline std::string origin(const std::string &url);
+inline std::string rest_v1_url(const std::string &url)
+{
+    const auto scheme = url.find("://");
+    const auto slash = scheme == std::string::npos ? std::string::npos : url.find('/', scheme + 3);
+    if (slash == std::string::npos) throw std::invalid_argument("Invalid HA REST endpoint");
+    const auto query = url.find('?', slash);
+    const auto path = url.substr(slash, query == std::string::npos ? query : query - slash);
+    const std::string v1 = "/api/quack_materials/v1/";
+    if (route_starts(path, v1)) {
+        if (origin(url).empty()) throw std::invalid_argument("Invalid HA REST endpoint");
+        return url;
+    }
+    const std::string original = "/api/quack_materials/";
+    const std::string demo = "/api/quack_material_demo/";
+    auto op = route_starts(path, original) ? path.substr(original.size()) :
+              route_starts(path, demo) ? path.substr(demo.size()) : std::string();
+    if (op == "native_snapshot") op = "inventory/pages";
+    else if (op == "profile") op = "profiles";
+    else if (op == "profile_content") op = "profile-content";
+    else if (route_starts(op, "action/")) op = "inventory/commands/" + op.substr(7);
+    else if (route_starts(op, "preheat/")) {
+        const auto tail = op.substr(8);
+        const auto stop = tail.find('/');
+        op = "print-jobs/" + tail.substr(0, stop) + "/preheat" +
+             (stop == std::string::npos ? "" : tail.substr(stop));
+    }
+    const auto out = url.substr(0, slash) + v1 + op +
+                     (query == std::string::npos ? "" : url.substr(query));
+    if (origin(out).empty()) throw std::invalid_argument("Unsupported HA REST endpoint; no legacy request was sent");
+    return out;
+}
 // Credentials belong to one server, and only to this integration's endpoints.
 inline std::string origin(const std::string &url)
 {
@@ -96,14 +179,22 @@ inline std::string origin(const std::string &url)
     std::transform(authority.begin(), authority.end(), authority.begin(), [](unsigned char c) { return char(std::tolower(c)); });
     const auto query = url.find('?', slash);
     const auto path = url.substr(slash, query == std::string::npos ? query : query - slash);
-    const std::string prefix = "/api/quack_material_demo/";
-    if (path.compare(0, prefix.size(), prefix) != 0) return {};
-    const auto operation = path.substr(prefix.size());
-    const bool read = operation == "materials" || operation == "native_snapshot" || operation == "profile" ||
-                      operation == "inventory" || operation == "recovery";
-    const bool action = operation.compare(0, 7, "action/") == 0 && operation.size() > 7 &&
-                        operation.find_first_not_of("abcdefghijklmnopqrstuvwxyz_", 7) == std::string::npos;
-    if (!read && !action) return {};
+    const std::string legacy = "/api/quack_material_demo/";
+    const std::string original = "/api/quack_materials/";
+    const std::string versioned = "/api/quack_materials/v1/";
+    if (route_starts(path, versioned)) {
+        if (!v1_operation(path.substr(versioned.size()), query != std::string::npos)) return {};
+    } else {
+        const auto prefix = route_starts(path, legacy) ? legacy :
+                            route_starts(path, original) ? original : std::string();
+        if (prefix.empty()) return {};
+        const auto op = path.substr(prefix.size());
+        const bool read = op == "materials" || op == "native_snapshot" || op == "profile" ||
+                          op == "inventory" || op == "recovery";
+        const bool action = route_starts(op, "action/") && op.size() > 7 &&
+                            op.find_first_not_of("abcdefghijklmnopqrstuvwxyz_", 7) == std::string::npos;
+        if (!read && !action) return {};
+    }
     std::string host, port_text;
     if (!authority.empty() && authority[0] == '[') {
         const auto end = authority.find(']');

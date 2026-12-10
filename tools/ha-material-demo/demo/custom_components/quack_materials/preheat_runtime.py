@@ -234,7 +234,7 @@ class PreheatRuntime:
                 result = self.store.dispatch(action, data)
                 # A terminal manual accounting state also revokes persisted
                 # preheat readiness; evaluating never produces device commands.
-                for summary in self.core.summaries():
+                for summary in self.core.summaries(active_only=True):
                     self.core.status(summary['job_uuid'], observation)
                 return result
             return await self.hass.async_add_executor_job(commit)

@@ -6,6 +6,7 @@
 #include <mutex>
 #include <map>
 #include "libslic3r/HaMaterialProfilePayload.hpp"
+#include "libslic3r/HaInventoryTransport.hpp"
 
 namespace Slic3r::GUI::HaInventoryAuthority {
 using Json = nlohmann::json;
@@ -67,11 +68,20 @@ inline std::string action_url(const std::string &url, const std::string &action)
 
 // Caller holds State::mutex. Repeating these commands never resends a print:
 // they only reconcile the same durable inventory/job request on the server.
-inline Json send(const std::string &url, const std::string &action, const Json &payload)
+inline Json send(const std::string &url, const std::string &action, const Json &payload,
+    const Json *server_snapshot = nullptr)
 {
     auto request = payload;
-    if (action == "provider_job") request["response"] = "provider";
-    const auto response = ha_inventory_request(action_url(url, action), &request);
+    auto route = action_url(url, action);
+    if (action == "provider_job") {
+        static const Json no_snapshot;
+        const auto &advertised = server_snapshot ? *server_snapshot :
+            (state().endpoint == url ? state().snapshot : no_snapshot);
+        auto outbound = HaInventoryTransport::provider_job_request(url, payload, advertised);
+        route = std::move(outbound.url);
+        request = std::move(outbound.body);
+    }
+    const auto response = ha_inventory_request(route, &request);
     if (action == "provider_delta") validate_ha_inventory_receipt(response, request);
     else validate_ha_material_snapshot(response);
     if(state().endpoint == url && state().snapshot.is_object()) {
@@ -106,7 +116,7 @@ inline void preserve_original_inventory(const std::string &url, const std::strin
         throw std::runtime_error("Cannot retain the original inventory; the authoritative import was not applied");
 }
 
-inline Json recover_pending_locked(const std::string &url)
+inline Json recover_pending_locked(const std::string &url, const Json &server_snapshot)
 {
     Json last_job_result;
     for (const auto &kind : {std::string("inventory"), std::string("job")}) {
@@ -118,7 +128,7 @@ inline Json recover_pending_locked(const std::string &url)
         const auto requests = pending.contains("requests") ? pending.at("requests") : Json::array({pending.at("payload")});
         for (const auto &request : requests)
             try {
-                const auto result = send(url, pending.at("action").get<std::string>(), request);
+                const auto result = send(url, pending.at("action").get<std::string>(), request, &server_snapshot);
                 if (result.contains("provider_job")) last_job_result = result.at("provider_job");
             }
             catch (const HaInventoryRequestError &error) {
@@ -282,7 +292,8 @@ inline Json refresh(const Json &supplied, bool allow_network = true)
                 const auto path = journal(kind);
                 if (wxFileExists(from_u8(path))) { std::ifstream file(path); file >> recovered[path]; }
             }
-            job_result = recover_pending_locked(url);
+            // The new server may advertise different routes than the cached version.
+            job_result = recover_pending_locked(url, snapshot);
             fetch_after_recovery = true;
         } else if (!snapshot.contains("native_bundle") || snapshot.at("native_bundle").is_null()) {
             if (state().endpoint == url && state().snapshot.is_object() &&

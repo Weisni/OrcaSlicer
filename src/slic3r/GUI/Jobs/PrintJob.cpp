@@ -330,7 +330,15 @@ void PrintJob::process(Ctl &ctl)
     if (HaMaterialProvider::enabled()) {
         if (!m_ha_ticket) throw std::runtime_error("Reopen the print dialog to prepare HA material bindings");
         ctl.call_on_main_thread([this] {
-            HaMaterialPrint::check(*m_ha_ticket,HaMaterialPrint::paired_machine(m_dev_id),m_inventory_job_id);
+            if (m_ha_ticket->printer_id != m_dev_id)
+                throw std::runtime_error("The selected printer changed after HA material confirmation");
+            if (m_ha_ticket->without_stock_tracking()) {
+                if (!m_inventory_job_id.empty())
+                    throw std::runtime_error("An existing HA attempt cannot be started a second time");
+                HaMaterialPrint::verify_mapping(*m_ha_ticket,{},true);
+            } else {
+                HaMaterialPrint::verify_mapping(*m_ha_ticket,m_inventory_job_id);
+            }
         }).get();
     } else if (m_ha_ticket) throw std::runtime_error("The HA material source was disabled during print preparation");
     /* display info */
@@ -838,7 +846,13 @@ void PrintJob::process(Ctl &ctl)
             return true;
     };
 
+    if (cancel_fn()) return;
     ctl.call_on_main_thread([&] {
+        if (m_ha_ticket && m_ha_ticket->without_stock_tracking()) {
+            if (params.project_name.empty())
+                throw std::runtime_error("The stockless print attempt requires a transport print name");
+            HaMaterialPrint::reserve_without_stock(*m_ha_ticket,params.project_name,m_inventory_job_id);
+        }
         if (Slic3r::HaJobPreheat::use_server(bool(m_ha_ticket),HaMaterialProvider::snapshot())) {
             const bool enabled = wxGetApp().app_config->get_bool("passive_chamber_preheat") &&
                 m_print_type == "from_normal" && passive_chamber_preheat.chamber_target > 0 && passive_chamber_preheat.start_bed_temp > 0;
@@ -1176,8 +1190,11 @@ void PrintJob::finalize(bool canceled, std::exception_ptr &eptr) {
             // review/retry. Marking its inventory state here would revoke it.
             BOOST_LOG_TRIVIAL(warning) << "HA preheat requires review; reservation retained";
         } else if (!m_ha_prepared) {
-            try { wxGetApp().filament_inventory().store().discard_job(m_inventory_job_id); }
-            catch (const std::exception &error) { BOOST_LOG_TRIVIAL(error) << "HA reservation release pending: " << error.what(); }
+            try {
+                HaMaterialPrint::release_before_dispatch(*m_ha_ticket,m_inventory_job_id);
+            } catch (const std::exception &error) {
+                BOOST_LOG_TRIVIAL(error) << "HA reservation release pending: " << error.what();
+            }
         }
         m_inventory_handoff_complete = true;
     }

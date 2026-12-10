@@ -38,6 +38,17 @@ class NativeBridge:
                 raise Conflict('HA changed since last sync; local edits retained. Reconcile before retrying.')
             previous=db.execute("SELECT data FROM bridge WHERE id='native'").fetchone()
             previous=json.loads(previous['data'])['tables'] if previous else {t:[] for t in TABLES}
+            stockless={r['job_uuid'] for r in db.execute('SELECT job_uuid FROM stockless_print_attempts')}
+            if stockless:
+                from .provider import normalized
+                current=self.snapshot(db)['native_bundle']['tables']
+                for table in ('print_jobs','allocations','stock_events'):
+                    field='id' if table=='print_jobs' else 'job_id'
+                    def relevant(rows):
+                        return {row['id']:normalized(table,row,True) for row in rows
+                                if row.get(field) in stockless}
+                    if relevant(tables[table])!=relevant(current[table]):
+                        raise Conflict('Stockless print history can only be changed through explicit reconciliation')
             from .order_costs import sync_order_cost_totals
             sync_order_cost_totals(db,tables['customer_orders'])
             # Validate stock and reservations before replacing any canonical rows.
@@ -78,6 +89,7 @@ class NativeBridge:
                     (ident,json.dumps(existing),balances[ident]))
             oldjobs={j['id']:j for j in previous['print_jobs']}
             for j in tables['print_jobs']:
+                if j['id'] in stockless:continue
                 if oldjobs.get(j['id'])==j and [a for a in previous['allocations'] if a['job_id']==j['id']]==[a for a in tables['allocations'] if a['job_id']==j['id']]: continue
                 allocations=[]; consumption={}
                 for a in tables['allocations']:

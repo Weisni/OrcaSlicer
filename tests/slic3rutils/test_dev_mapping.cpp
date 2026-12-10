@@ -30,6 +30,7 @@
 #include <nlohmann/json.hpp>
 #include "slic3r/GUI/DeviceCore/DevFilaSwitch.h"
 #include "slic3r/GUI/DeviceCore/DevUtil.h"
+#include "slic3r/GUI/HaMaterialPrint.hpp"
 
 using json = nlohmann::json;
 using namespace Slic3r;
@@ -253,4 +254,47 @@ TEST_CASE("Switch-bound AMS with an invalid track is excluded from mapping", "[D
     REQUIRE_FALSE(obj_no_switch.GetFilaSwitch()->IsInstalled());
     DevFilaSystemParser::ParseV1_0(print_push, &obj_no_switch, obj_no_switch.GetFilaSystem().get(), false);
     REQUIRE(obj_no_switch.GetFilaSystem()->GetAmsList().count("0") == 0);
+}
+
+TEST_CASE("Simulated P2S tray telemetry preserves the primary slot after a stock-only approval", "[DevFilaSystem][HaPrintAdmission][Regression]")
+{
+    using namespace Slic3r::HaMaterialBinding;
+    const std::string roll = "11111111-1111-4111-8111-111111111111";
+    const std::string source = "http://127.0.0.1:18823/api/quack_materials/materials";
+    const std::string simulated = "P2S-synthetic-no-network";
+    MachineObject printer(nullptr, nullptr, "P2S acceptance", simulated, "127.0.0.1");
+    printer.dev_connection_type = "lan";
+    printer.last_update_time = std::chrono::system_clock::now();
+    const auto push = json::parse(R"({"ams":{"tray_exist_bits":"3","ams":[{"id":"0","info":"00000001","tray":[
+        {"id":"0","tray_color":"112233FF"},{"id":"1","tray_color":"112233FF"}
+    ]}]}})");
+    DevFilaSystemParser::ParseV1_0(push, &printer, printer.GetFilaSystem().get(), false);
+    for (const auto slot : {"0", "1"}) {
+        auto *tray = printer.GetFilaSystem()->GetAmsTray("0", slot);
+        REQUIRE(tray != nullptr);
+        tray->m_fila_type = "PLA";
+    }
+    const auto live = GUI::HaMaterialPrint::live_slots(&printer);
+    REQUIRE(std::count_if(live.begin(), live.end(), [](const auto &slot) {
+        return slot.present && (slot.slot == "A1" || slot.slot == "A2"); }) == 2);
+    const json snapshot = {{"schema_version",1},{"demo_mode",true},{"printer_id","synthetic-ha"},{"captured_unix",std::time(nullptr)},
+        {"spools", {{{"uuid",roll},{"manufacturer","Test"},{"product","PLA"},{"material_type","PLA"},
+            {"color","#112233"},{"material_preset","Synthetic PLA"},{"status","active"},{"remaining_mg",28000},{"available_mg",28000}}}},
+        {"slots", {{{"id","A1"},{"spool_uuid",roll},{"revision",7}}}}};
+    const std::vector<Binding> bindings{{roll,source,"synthetic-ha"}};
+    const std::vector<Usage> uses{{0,"PLA",60000}};
+    CHECK_THROWS_AS(preflight(bindings,uses,snapshot,source,simulated,simulated,live), HaStockOverride::Shortage);
+    const auto approved = preflight(bindings,uses,snapshot,source,simulated,simulated,live,{}, {},false,roll);
+    REQUIRE(approved.size() == 1);
+    CHECK(approved.front().tray_id == 0);
+    CHECK(approved.front().slot == "A1");
+    CHECK(approved.front().revision == 7);
+    REQUIRE(GUI::HaMaterialPrint::binding_payload(approved).size() == 1);
+    CHECK(GUI::HaMaterialPrint::binding_payload(approved)[0]["spool_uuid"] == roll);
+    CHECK_THROWS(preflight(bindings,uses,snapshot,source,simulated,"different-device",live,{}, {},false,roll));
+    printer.GetFilaSystem()->GetAmsTray("0","0")->is_exists = false;
+    CHECK_THROWS(preflight(bindings,uses,snapshot,source,simulated,simulated,
+        GUI::HaMaterialPrint::live_slots(&printer),{}, {},false,roll));
+    printer.last_update_time -= std::chrono::minutes(2);
+    CHECK_THROWS(GUI::HaMaterialPrint::live_slots(&printer));
 }

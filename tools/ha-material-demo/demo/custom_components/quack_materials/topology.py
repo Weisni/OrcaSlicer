@@ -23,6 +23,11 @@ def validate_deactivation(db, active):
            for a in json.loads(row['allocations'])):
         raise ValueError('Settle reserved slot jobs before disabling them')
     tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    if 'stockless_print_attempts' in tables:
+        pending = db.execute('SELECT bindings FROM stockless_print_attempts JOIN jobs ON jobs.uuid=job_uuid '
+                             'WHERE jobs.settlement IS NULL')
+        if any(binding['slot'] in disabled for row in pending for binding in json.loads(row['bindings'])['rows']):
+            raise ValueError('Resolve open print attempts before disabling their slots')
     if 'printer_assignments' in tables:
         for row in db.execute('SELECT operation FROM printer_assignments'):
             operation = json.loads(row['operation'])

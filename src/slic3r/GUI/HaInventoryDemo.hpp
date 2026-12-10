@@ -1,6 +1,7 @@
 #pragma once
 #include <fstream>
 #include <chrono>
+#include <boost/log/trivial.hpp>
 #include <sstream>
 #include <wx/utils.h>
 #include <boost/algorithm/string/predicate.hpp>
@@ -23,11 +24,12 @@ inline bool ha_inventory_demo_enabled() { return wxGetApp().app_config->get("ha_
 // Worker callers capture credentials on the GUI thread before scheduling work.
 inline nlohmann::json ha_inventory_request_raw_with_token(const std::string &endpoint, const std::string &token,
                                               const nlohmann::json *payload = nullptr, size_t maximum_bytes = 1024 * 1024) {
+    const auto wire_endpoint = HaCredentialPolicy::rest_v1_url(endpoint);
     const auto body = payload ? payload->dump() : std::string();
     const bool posting = payload != nullptr;
-    return HaNetworkOperation::run([endpoint, token, body, posting, maximum_bytes](const std::function<bool()>& canceled) {
+    return HaNetworkOperation::run([wire_endpoint, token, body, posting, maximum_bytes](const std::function<bool()>& canceled) {
     std::string response, transport_error; unsigned status=0;
-    auto http=posting ? Http::post(endpoint) : Http::get(endpoint);
+    auto http=posting ? Http::post(wire_endpoint) : Http::get(wire_endpoint);
     if (!token.empty()) http.header("Authorization", "Bearer " + token);
     if(posting) http.header("Content-Type","application/json").set_post_body(body);
     // Windows DNS/mDNS can take about eleven seconds on multiple interfaces.
@@ -37,6 +39,11 @@ inline nlohmann::json ha_inventory_request_raw_with_token(const std::string &end
         .on_progress([&](Http::Progress, bool& cancel) { cancel = canceled(); })
         .on_complete([&](std::string body,unsigned code){response=std::move(body);status=code;})
         .on_error([&](std::string body,std::string error,unsigned code){response=std::move(body);transport_error=std::move(error);status=code;}).perform_sync();
+    const auto path_begin = wire_endpoint.find('/',wire_endpoint.find("://") + 3);
+    const auto query_begin = wire_endpoint.find('?',path_begin);
+    BOOST_LOG_TRIVIAL(info) << "Quack HA REST " << (posting ? "POST " : "GET ")
+        << wire_endpoint.substr(path_begin,query_begin == std::string::npos ? query_begin : query_begin-path_begin)
+        << " HTTP " << status;
     if(status!=200) {
         std::string detail = status == 0 ? "Could not connect to Home Assistant" :
             "Home Assistant returned HTTP " + std::to_string(status);
@@ -51,7 +58,8 @@ inline nlohmann::json ha_inventory_request_raw_with_token(const std::string &end
 
 inline nlohmann::json ha_inventory_request_raw(const std::string &endpoint, const nlohmann::json *payload = nullptr,
                                               size_t maximum_bytes = 1024 * 1024) {
-    return ha_inventory_request_raw_with_token(endpoint, ha_inventory_token(endpoint), payload, maximum_bytes);
+    const auto wire_endpoint = HaCredentialPolicy::rest_v1_url(endpoint);
+    return ha_inventory_request_raw_with_token(wire_endpoint, ha_inventory_token(wire_endpoint), payload, maximum_bytes);
 }
 
 inline void validate_ha_material_snapshot(const nlohmann::json &snapshot) {

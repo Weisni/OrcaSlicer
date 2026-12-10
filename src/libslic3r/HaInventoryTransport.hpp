@@ -10,6 +10,7 @@
 #include <stdexcept>
 #include <string>
 #include <vector>
+#include <utility>
 #include "nlohmann/json.hpp"
 
 namespace Slic3r::HaInventoryTransport {
@@ -23,6 +24,42 @@ inline constexpr size_t max_bundle_bytes = 64 * 1024 * 1024;
 inline constexpr size_t max_bundle_rows = 250000;
 inline const std::vector<std::string> tables = {"inventory_settings", "spools", "spool_identifiers", "customers",
     "customer_orders", "print_jobs", "allocations", "job_identifiers", "stock_events", "print_job_manual_overrides"};
+
+struct ProviderJobRequest {
+    std::string url;
+    Json body;
+};
+
+inline ProviderJobRequest provider_job_request(const std::string &url, const Json &saved,
+    const Json &server_snapshot)
+{
+    const std::string suffix = "/materials";
+    const auto ends_with = [&](const std::string &s) {
+        return url.size() >= s.size() && url.compare(url.size() - s.size(), s.size(), s) == 0;
+    };
+    if (!ends_with(suffix)) throw std::runtime_error("Invalid HA provider endpoint");
+    auto body = saved;
+    body["response"] = "provider";
+    const auto capabilities = server_snapshot.is_object() ? server_snapshot.value("capabilities", Json::object()) : Json::object();
+    const auto command = body.at("command").get<std::string>();
+    if ((command == "reserve_untracked" || command == "release_untracked") &&
+        !capabilities.value("stockless_print_v1", false))
+        throw std::runtime_error("Reconnect an HA version that supports the pending stockless print attempt");
+    const std::string current = "/api/quack_materials/materials";
+    const std::string legacy = "/api/quack_material_demo/materials";
+    const auto prefix_suffix = ends_with(current) ? current.size() : ends_with(legacy) ? legacy.size() : 0;
+    if (!prefix_suffix || !capabilities.value("rest_v1_routes", false))
+        return {url.substr(0, url.size() - suffix.size()) + "/action/provider_job", std::move(body)};
+    const auto job = body.at("job_uuid").get<std::string>();
+    if (job.size() != 36 || job.find_first_not_of("0123456789abcdef-") != std::string::npos ||
+        command.empty() || command.find_first_not_of("abcdefghijklmnopqrstuvwxyz_") != std::string::npos)
+        throw std::runtime_error("Invalid HA print transition identity");
+    body.erase("job_uuid");
+    body.erase("command");
+    return {url.substr(0, url.size() - prefix_suffix) +
+        "/api/quack_materials/v1/print-jobs/" + job + "/transitions/" + command, std::move(body)};
+}
+
 
 inline std::vector<std::string> identity_fields(const std::string &table)
 {
