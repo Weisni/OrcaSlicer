@@ -35,6 +35,7 @@ jobs:
       - name: Simulate REST authorization, cancel and ambiguous writes
         run: |
           python demo/smoke/test_release_tracked_rest_http.py
+          python demo/smoke/test_release_tracked_rest_http.py --slot B2
           python demo/smoke/test_release_fault_http.py
       - name: Test dashboard controls and NFC navigation
         run: |
