@@ -511,3 +511,52 @@ TEST_CASE("HA stock confirmation is scoped to the physical rest roll", "[HaMater
     missing[0].present = false;
     CHECK_THROWS(run(roll_a, snapshot, missing));
 }
+
+TEST_CASE("Second AMS keeps its physical address and roll distinct", "[HaMaterialBinding][SecondAMS]")
+{
+    using HaMaterialSource::slot_from_ams_address;
+    CHECK(slot_from_ams_address(0, 0) == "A1");
+    CHECK(slot_from_ams_address(1, 0) == "B1");
+    CHECK(slot_from_ams_address(1, 1) == "B2");
+    CHECK(slot_from_ams_address(1, 3) == "B4");
+    CHECK(slot_from_ams_address(2, 0) == "C1");
+    CHECK(slot_from_ams_address(3, 3) == "D4");
+    CHECK(slot_from_ams_address(128, 0) == "HT1");
+    CHECK(slot_from_ams_address(131, 0) == "HT4");
+    CHECK(slot_from_ams_address(1, 4).empty());
+    CHECK(slot_from_ams_address(128, 1).empty());
+    CHECK(slot_from_ams_address(4, 0).empty());
+    auto snapshot = binding_snapshot();
+    auto second = snapshot["spools"][0];
+    second["uuid"] = roll_b;
+    snapshot["spools"].push_back(second);
+    snapshot["slots"] = {{{"id","B2"},{"spool_uuid",roll_b},{"revision",9}},
+                         {{"id","B1"},{"spool_uuid",nullptr},{"revision",7}},
+                         {{"id","A1"},{"spool_uuid",roll_a},{"revision",3}},
+                         {{"id","HT1"},{"spool_uuid",nullptr},{"revision",5}},
+                         {{"id","EXT"},{"spool_uuid",nullptr},{"revision",4}}};
+    const std::vector<LiveSlot> live{{"B2","1","1",5,true,"PLA","112233FF"},
+                                      {"B1","1","0",4,false,"",""},
+                                      {"A1","0","0",0,true,"PLA","112233FF"},
+                                      {"HT1","128","0",128,false,"",""},
+                                      {"EXT","255","0",255,false,"",""}};
+    const auto parsed = HaMaterialSource::parse_snapshot(snapshot, "duck-poop-demo");
+    REQUIRE(parsed.size() == 5);
+    CHECK(parsed[0].slot == "A1");
+    CHECK(parsed[1].slot == "B1");
+    CHECK(parsed[1].spool_uuid.empty());
+    CHECK(parsed[2].slot == "B2");
+    const auto result = preflight({{roll_b,source,"duck-poop-demo"}},
+        {{0,"PLA",1200}},snapshot,source,"P2S","P2S",live);
+    REQUIRE(result.size() == 1);
+    CHECK(result[0].spool_uuid == roll_b);
+    CHECK(result[0].slot == "B2");
+    CHECK(result[0].ams_id == "1");
+    CHECK(result[0].slot_id == "1");
+    CHECK(result[0].tray_id == 5);
+    CHECK(result[0].revision == 9);
+    auto missing = live;
+    missing.erase(missing.begin());
+    CHECK_THROWS(preflight({{roll_b,source,"duck-poop-demo"}},
+        {{0,"PLA",1200}},snapshot,source,"P2S","P2S",missing));
+}

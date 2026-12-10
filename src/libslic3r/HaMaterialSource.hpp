@@ -9,6 +9,7 @@
 #include <set>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <vector>
 #include "nlohmann/json.hpp"
 #include "Preset.hpp"
@@ -16,6 +17,26 @@
 #include "HaMaterialContext.hpp"
 
 namespace Slic3r::HaMaterialSource {
+
+// Keep this in sync with SUPPORTED_SLOTS in the Home Assistant topology.
+inline constexpr int slot_rank(std::string_view name)
+{
+    if (name.size() == 2 && name[0] >= 'A' && name[0] <= 'D' && name[1] >= '1' && name[1] <= '4')
+        return (name[0] - 'A') * 4 + name[1] - '1';
+    if (name.size() == 3 && name.substr(0, 2) == "HT" && name[2] >= '1' && name[2] <= '4')
+        return 16 + name[2] - '1';
+    if (name == "EXT") return 20;
+    return 21; // Unmounted inventory sorts last; any other label is invalid.
+}
+
+inline std::string slot_from_ams_address(int unit, int tray)
+{
+    if (unit >= 0 && unit < 4 && tray >= 0 && tray < 4)
+        return {static_cast<char>('A' + unit), static_cast<char>('1' + tray)};
+    if (unit >= 128 && unit < 132 && tray == 0)
+        return {'H', 'T', static_cast<char>('1' + unit - 128)};
+    return {};
+}
 
 // ASA+ is a product designation in HA, while the slicer uses the ASA family.
 // Keep this deliberate exception narrow; other modified materials stay distinct.
@@ -160,13 +181,13 @@ inline std::vector<Assignment> parse_snapshot(const nlohmann::json &root, const 
         if (id.empty() || !spools.emplace(id, &spool).second)
             throw std::runtime_error("Duplicate or missing spool UUID");
     }
-    const std::vector<std::string> order {"A1", "A2", "A3", "A4", "HT1", "EXT"};
+
     const bool rainbow_supported = HaRainbowFilament::supported(root);
     std::set<std::string> seen_slots, seen_spools;
     std::vector<Assignment> result;
     for (const auto &slot : root.at("slots")) {
         const auto name = slot.at("id").get<std::string>();
-        if (std::find(order.begin(), order.end(), name) == order.end() || !seen_slots.insert(name).second)
+        if (slot_rank(name) >= slot_rank("") || !seen_slots.insert(name).second)
             throw std::runtime_error("Unknown or duplicate HA slot");
         const int revision = slot.at("revision").get<int>();
         if (revision < 0)
@@ -180,8 +201,8 @@ inline std::vector<Assignment> parse_snapshot(const nlohmann::json &root, const 
             throw std::runtime_error("Missing spool identity or spool assigned twice");
         result.push_back(assignment_from_spool(*spools.at(id), name, revision, rainbow_supported));
     }
-    std::sort(result.begin(), result.end(), [&order](const auto &a, const auto &b) {
-        return std::find(order.begin(), order.end(), a.slot) < std::find(order.begin(), order.end(), b.slot);
+    std::sort(result.begin(), result.end(), [](const auto &a, const auto &b) {
+        return slot_rank(a.slot) < slot_rank(b.slot);
     });
     return result;
 }

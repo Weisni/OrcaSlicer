@@ -36,13 +36,10 @@ inline std::vector<HaMaterialBinding::LiveSlot> live_slots(MachineObject *machin
     std::vector<HaMaterialBinding::LiveSlot> slots;
     for (const auto &[tray_index, address] : machine->GetFilaSystem()->GetTrayIndexMap()) {
         const auto ams_id = std::to_string(address.first), slot_id = std::to_string(address.second);
-        std::string name;
+        const auto name = address.first == VIRTUAL_TRAY_MAIN_ID && address.second == 0
+            ? "EXT" : HaMaterialSource::slot_from_ams_address(address.first, address.second);
+        if (name.empty()) continue;
         DevAmsTray *tray = nullptr;
-        if (address.first == 0 && address.second >= 0 && address.second < 4)
-            name = "A" + std::to_string(address.second + 1);
-        else if (address.first == 128 && address.second == 0) name = "HT1";
-        else if (address.first == VIRTUAL_TRAY_MAIN_ID && address.second == 0) name = "EXT";
-        else continue;
         if (name == "EXT") {
             for (auto &external : machine->vt_slot) if (external.id == ams_id) { tray = &external; break; }
         } else if (auto *ams = machine->GetFilaSystem()->GetAmsById(ams_id)) tray = ams->GetTray(slot_id);

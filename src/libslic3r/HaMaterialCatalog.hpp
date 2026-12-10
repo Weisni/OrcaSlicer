@@ -28,10 +28,9 @@ inline std::vector<Roll> available(const nlohmann::json &snapshot)
                 spool, "", snapshot.at("revision").get<int>(), rainbow_supported), remaining});
         }
     }
-    const std::vector<std::string> order {"A1", "A2", "A3", "A4", "HT1", "EXT", ""};
-    std::sort(result.begin(), result.end(), [&](const auto &a, const auto &b) {
+    std::sort(result.begin(), result.end(), [](const auto &a, const auto &b) {
         const auto &x = a.assignment, &y = b.assignment;
-        const auto px = std::find(order.begin(), order.end(), x.slot), py = std::find(order.begin(), order.end(), y.slot);
+        const auto px = HaMaterialSource::slot_rank(x.slot), py = HaMaterialSource::slot_rank(y.slot);
         if (px != py) return px < py;
         return std::tie(x.manufacturer, x.product, x.spool_uuid) < std::tie(y.manufacturer, y.product, y.spool_uuid);
     });
