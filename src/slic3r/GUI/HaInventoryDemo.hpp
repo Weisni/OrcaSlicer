@@ -69,6 +69,14 @@ inline nlohmann::json ha_inventory_request_raw(const std::string &endpoint, cons
     return ha_inventory_request_raw_with_token(wire_endpoint, ha_inventory_token(wire_endpoint), payload, maximum_bytes);
 }
 
+inline bool ha_supports_ams_topology(const nlohmann::json &snapshot)
+{
+    if (!snapshot.is_object()) return false;
+    const auto cap = snapshot.find("capabilities");
+    return cap != snapshot.end() && cap->is_object() && cap->contains("ams_topology_v1") &&
+        cap->at("ams_topology_v1") == true;
+}
+
 inline void validate_ha_material_snapshot(const nlohmann::json &snapshot) {
     if(snapshot.at("demo_mode")!=true || snapshot.at("printer_id")!="duck-poop-demo" || snapshot.at("schema_version")!=1 ||
         !snapshot.at("revision").is_number_integer() || snapshot.at("revision")<0 ||
@@ -101,6 +109,10 @@ inline nlohmann::json ha_inventory_material_snapshot(const std::string &endpoint
         else snapshot = ha_inventory_request_raw(endpoint + "?view=provider", nullptr, 4 * 1024 * 1024);
         first = false;
         validate_ha_material_snapshot(snapshot);
+        if (ha_supports_ams_topology(snapshot)) {
+            snapshot = ha_inventory_request_raw(endpoint + "?view=provider&slot_topology=ams", nullptr, 4 * 1024 * 1024);
+            validate_ha_material_snapshot(snapshot);
+        }
         return snapshot;
     };
     auto snapshot = metadata();

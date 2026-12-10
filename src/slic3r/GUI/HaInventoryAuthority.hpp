@@ -177,8 +177,27 @@ inline Json fetch_refresh(const std::string &url, const std::string &token)
     if(previous.is_object() && previous.contains("_sync_generation"))
         sync_url += "?generation=" + Http::url_encode(previous.at("_sync_generation").get<std::string>()) +
             "&revision=" + previous.at("revision").dump();
+    const auto ams_sync_url = sync_url +
+        (sync_url.find('?') == std::string::npos ? "?slot_topology=ams" : "&slot_topology=ams");
     try {
-        const auto reply = ha_inventory_request_raw_with_token(sync_url,token,nullptr,HaInventoryTransport::max_bundle_bytes);
+        Json reply;
+        const auto get_sync = [&](const std::string &target) {
+            return ha_inventory_request_raw_with_token(target,token,nullptr,HaInventoryTransport::max_bundle_bytes);
+        };
+        if (ha_supports_ams_topology(previous)) {
+            try { reply = get_sync(ams_sync_url); }
+            catch (const HaInventoryRequestError &error) {
+                if (error.status != 400) throw;
+                // Older integrations reject the opt-in. Do not retry if the
+                // current server still advertises it: the 400 is then real.
+                reply = get_sync(sync_url);
+                if (reply.contains("snapshot") && ha_supports_ams_topology(reply.at("snapshot"))) throw;
+            }
+        } else {
+            reply = get_sync(sync_url);
+            if (reply.contains("snapshot") && ha_supports_ams_topology(reply.at("snapshot")))
+                reply = get_sync(ams_sync_url);
+        }
         auto result = HaInventoryTransport::merge_sync(previous,reply);
         validate_ha_inventory_snapshot(result);
         result["_sync_base_generation"] = previous.is_object() ? previous.value("_sync_generation",std::string()) : std::string();
@@ -191,6 +210,10 @@ inline Json fetch_refresh(const std::string &url, const std::string &token)
     auto legacy = HaInventoryTransport::read_snapshot([&]() {
         auto metadata = ha_inventory_request_raw_with_token(url+"?view=provider",token,nullptr,4*1024*1024);
         validate_ha_material_snapshot(metadata);
+        if (ha_supports_ams_topology(metadata)) {
+            metadata = ha_inventory_request_raw_with_token(url+"?view=provider&slot_topology=ams",token,nullptr,4*1024*1024);
+            validate_ha_material_snapshot(metadata);
+        }
         return metadata;
     }, [&](const std::string &table,size_t cursor,std::int64_t revision) {
         const auto page_url=url.substr(0,url.size()-suffix.size())+"/native_snapshot?table="+table+

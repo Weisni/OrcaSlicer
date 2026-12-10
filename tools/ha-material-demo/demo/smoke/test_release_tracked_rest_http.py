@@ -110,7 +110,7 @@ def route_handler(views):
     return Handler
 
 
-def matrix(base,store):
+def matrix(base,store,material_slot="HT1"):
     def req(method,path,expect,account=MANAGER,body=None):
         headers={"X-Test-Account":account} if account else {}
         if body is not None:
@@ -139,7 +139,10 @@ def matrix(base,store):
         r=next(r for r in s["spools"] if r["uuid"]==seq)
         return r["remaining_mg"],r["reserved_mg"],r["available_mg"]
     def read(prefix=V1):
-        return req("GET",prefix+"/materials?view=provider",200)
+        query = "/materials?view=provider"
+        if material_slot == "B2":
+            query += "&slot_topology=ams"
+        return req("GET",prefix+query,200)
     def transition(job,name,data,expected=200,key=None):
         return req("POST",V1+f"/print-jobs/{job}/transitions/{name}",expected,
                    body={"request_key":key or f"{job}-{name}","response":"provider","data":data})
@@ -159,11 +162,46 @@ def matrix(base,store):
     tables["stock_events"]=[dict(id=str(uuid4()),spool_id=roll,job_id=None,allocation_id=None,event_type="initial",
         delta_mg=899095,balance_after_mg=899095,operation_key="seed",note="",created_at=STAMP)]
     store.sync_native({"revision":store.snapshot()["revision"],"bundle":{"schema_version":8,"tables":tables}})
-    slot=next(s for s in store.snapshot()["slots"] if s["id"]=="HT1")
-    store.assign("HT1",roll,slot["revision"])
+    a1_roll = None
+    if material_slot == "B2":
+        from custom_components.quack_materials.ams import AmsTopology
+        record = {"device_id":"test-ams-b","slots":{f"B{i}":f"sensor.test_b{i}" for i in range(1,5)}}
+        store.set_managed_ams(1,record,store.snapshot()["revision"])
+        topology = AmsTopology(None,store,"sensor.test_printer",{}, {1:record})
+        probe = {"command":"prepare_print","data":{"allocations":[{"slot":"B2"}]}}
+        with patch.object(topology,"detected",return_value={1:record}):
+            topology.check_print_bindings(probe)
+        from custom_components.quack_materials.store import Conflict
+        with patch.object(topology,"detected",return_value={}):
+            try:
+                topology.check_print_bindings(probe)
+            except Conflict:
+                pass
+            else:
+                raise AssertionError("A disconnected second AMS must reject new preparation")
+        # A distinguishable spool in bank A must never be selected or debited.
+        a1_roll = str(uuid4())
+        tables["spools"].append({**tables["spools"][0],"id":a1_roll,"name":"A1 decoy"})
+        tables["stock_events"].append({**tables["stock_events"][0],"id":str(uuid4()),
+            "spool_id":a1_roll,"operation_key":"seed-a1"})
+        store.sync_native({"revision":store.snapshot()["revision"],"bundle":{"schema_version":8,"tables":tables}})
+        a1 = next(s for s in store.snapshot()["slots"] if s["id"]=="A1")
+        store.assign("A1",a1_roll,a1["revision"])
+    slot=next(s for s in store.snapshot()["slots"] if s["id"]==material_slot)
+    store.assign(material_slot,roll,slot["revision"])
     before=store.snapshot()
     caps=req("GET",V1+"/capabilities",200)
     assert caps["api_version"]==1 and caps["legacy_routes"]
+    if material_slot == "B2":
+        base_view=req("GET",V1+"/sync",200)
+        assert base_view["snapshot"]["capabilities"]["ams_topology_v1"]
+        assert not any(s["id"]=="B2" for s in base_view["snapshot"]["slots"])
+        base_cursor=f"generation={base_view['generation']}&revision={base_view['revision']}"
+        ams_view=req("GET",V1+"/sync?"+base_cursor+"&slot_topology=ams",200)
+        assert ams_view["reset"] and ams_view["generation"] != base_view["generation"]
+        assert any(s["id"]=="B2" and s["spool_uuid"]==roll for s in ams_view["snapshot"]["slots"])
+        ams_cursor=f"generation={ams_view['generation']}&revision={ams_view['revision']}"
+        assert req("GET",V1+"/sync?"+ams_cursor+"&slot_topology=ams",200)["unchanged"]
     assert balances(read(),roll)==balances(read(PREFIX),roll)==(899095,0,899095)
     job,delta=incoming(19023,STAMP,roll)
     req("POST",endpoints["/reserve"],401,None,delta)
@@ -192,8 +230,8 @@ def matrix(base,store):
     assert preview["code"] == "reserved_stock"
     assert_no_changes(after_reserve,roll)
     print("reserve 200; no-token/outsider/bad-body/invalid-revision 401/403/400/409; REST+legacy replay one reservation; real shortage 409 and no partial mutation.")
-    slot=next(s for s in read()["slots"] if s["id"]=="HT1")
-    bindings=[dict(filament_index=0,spool_uuid=roll,slot="HT1",revision=slot["revision"])]
+    slot=next(s for s in read()["slots"] if s["id"]==material_slot)
+    bindings=[dict(filament_index=0,spool_uuid=roll,slot=material_slot,revision=slot["revision"])]
     prepare={"printer_id":"P2S-simulator","print_name":JOB,"allocations":bindings}
     stale=deepcopy(prepare);stale["allocations"][0]["revision"]+=1
     transition(job,"prepare_print",stale,409,key="mismatched-slot")
@@ -239,16 +277,26 @@ def matrix(base,store):
     print("Physical stock 1 mg short: tracked reservation blocked, successor required, untracked preview safe and read-only.")
     retry, delta=incoming(1000,STAMP,roll,"Cancelled before physical send")
     req("POST",endpoints["/reserve"],200,body=delta)
-    slot=next(s for s in read()["slots"] if s["id"]=="HT1")
+    slot=next(s for s in read()["slots"] if s["id"]==material_slot)
     prep=deepcopy(prepare);prep["print_name"]="Cancelled before physical send";prep["allocations"][0]["revision"]=slot["revision"]
     transition(retry,"prepare_print",prep)
     assert transition(retry,"dispatch_result",{"outcome":"rejected"})["provider_job"]["status"]=="rejected"
     assert next(j for j in store.snapshot()["jobs"] if j["uuid"]==retry)["state"]=="discarded"
     assert balances(read(),roll)==(880072,0,880072)
     print("Prepared/rejected dummy dispatch: discarded, no remaining reservation, no consumption.")
+    if a1_roll is not None:
+        final = read()
+        by_slot = {s["id"]:s["spool_uuid"] for s in final["slots"]}
+        assert by_slot["B1"] is None and by_slot["B2"] == roll and by_slot["A1"] == a1_roll
+        assert balances(final,a1_roll) == (899095,0,899095)
+        print("AMS B: A1 untouched, B1 empty, B2 debited once; disconnected AMS rejected.")
 
 
 if __name__=="__main__":
+    import argparse
+    cli = argparse.ArgumentParser(description=__doc__)
+    cli.add_argument("--slot", choices=("HT1","B2"), default="HT1")
+    args = cli.parse_args()
     with tempfile.TemporaryDirectory(prefix="sim-") as directory:
         root=Path(directory);(root/".storage").mkdir()
         views=[]
@@ -256,7 +304,7 @@ if __name__=="__main__":
         with ThreadingHTTPServer(("127.0.0.1",0),route_handler(views)) as server:
             listener=Thread(target=server.serve_forever,daemon=True);listener.start()
             try:
-                matrix(f"http://127.0.0.1:{server.server_port}",store)
+                matrix(f"http://127.0.0.1:{server.server_port}",store,args.slot)
             finally:
                 server.shutdown()
                 listener.join()
