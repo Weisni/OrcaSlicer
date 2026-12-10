@@ -101,6 +101,46 @@ def run(base,store,stalled,release):
         assert not db.execute("select 1 from events where kind='job_settlement'").fetchone()
     print("Cancel before send: reserve ack timeout + release ack timeout replayed; 1 discarded attempt, 0 reservation, 0 consumption, 0 physical dispatch.")
 
+    # Another reservation advances the global revision, but same-row CAS still applies.
+    j1,d1=create("CAS target 1",100)
+    req("POST",DELTA,200,d1)
+    def row(j):
+        return next(r for r in store.snapshot()["native_bundle"]["tables"]["print_jobs"] if r["id"]==j)
+    def discard(j,k):
+        r=row(j)
+        return {"request_key":k,"revision":snap()["revision"],"changes":[
+            {"table":"print_jobs","before":r,"after":{**r,"state":"discarded","completed_at":r["updated_at"]}}]}
+    older=discard(j1,"cas-unchanged-row")
+    j2,d2=create("Unrelated job",100)
+    req("POST",DELTA,200,d2)
+    assert snap()["revision"]>older["revision"]
+    req("POST",DELTA,200,older)
+    req("POST",DELTA,200,discard(j2,"discard-unrelated-fixture"))
+    assert stock(snap())==start
+    # Another writer edits the reserved attempt without starting it. The original
+    # inverse fails row CAS; replacing its key/body after the rejection succeeds.
+    j1,d1=create("CAS target 2",100)
+    req("POST",DELTA,200,d1)
+    stale=discard(j1,"cas-changed-row")
+    original=row(j1)
+    req("POST",DELTA,200,{"request_key":"cas-touch-target","revision":snap()["revision"],"changes":[
+        {"table":"print_jobs","before":original,"after":{**original,"project_path":"\\demo\\parallel.3mf"}}]})
+    conflict=req("POST",DELTA,409,stale)
+    assert conflict["error"]=="Selected provider row changed; refresh before editing"
+    assert stock(snap())==(899095,100,898995)
+    with store.connection() as db:
+        assert not db.execute("select 1 from receipts where request_key=?",(stale["request_key"],)).fetchone()
+    refreshed=discard(j1,f"cas-changed-row:r{snap()['revision']}")
+    timed_post(DELTA,refreshed)
+    assert stock(snap())==start
+    replayed=req("POST",DELTA,200,refreshed)
+    release.set()
+    unrelated_job,unrelated_delta=create("Unrelated change after lost inverse reply",100)
+    req("POST",DELTA,200,unrelated_delta)
+    assert replayed["accepted_revision"]==req("POST",DELTA,200,refreshed)["accepted_revision"]
+    req("POST",DELTA,200,discard(unrelated_job,"discard-after-replay"))
+    assert stock(snap())==start
+    print("CAS: unrelated revision accepted; same-row 409 rejected without receipt; refreshed inverse committed, lost ACK replayed after another revision.")
     # Ambiguous send acknowledgement retries must not dispatch twice or book twice.
     job,delta=create(JOB,19795)
     req("POST",DELTA,200,delta)
