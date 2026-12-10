@@ -6,11 +6,13 @@ import sys
 from .native_bridge import TABLES
 from .profiles import profile_summary, read_profile
 from .incremental_sync import sync
+from .topology import SLOTS
 
 CAPABILITIES = dict(native_apply_fields=True, provider_delta=True,
                     native_snapshot_pages=True, provider_materials_view=True, material_profiles_v1=True,
                     material_profile_variants_v1=True)
-CAPABILITIES.update(incremental_sync_v1=True, immutable_profile_content_v1=True, rest_v1_routes=True)
+CAPABILITIES.update(incremental_sync_v1=True, immutable_profile_content_v1=True,
+                    rainbow_filament_preview_v1=True, ams_topology_v1=True, rest_v1_routes=True)
 PAGE_BYTES = 192 * 1024
 NATIVE_CACHE_BYTES = 64 * 1024 * 1024
 
@@ -83,10 +85,11 @@ def _integer(query, name, default=None):
 
 def materials(store, query):
     from .store import Conflict
-    if set(query) - {'view', 'revision'} or query.get('view', 'full') not in ('full', 'provider'):
+    if set(query) - {'view', 'revision', 'slot_topology'} or query.get('view', 'full') not in ('full', 'provider'):
         raise ValueError('Invalid materials view')
     revision = _integer(query, 'revision')
     result = store.snapshot(provider=query.get('view') == 'provider')
+    project_client_slots(result, expanded_slot_topology(query))
     if revision is not None and revision != result['revision']:
         raise Conflict('HA changed; restart the snapshot read')
     if query.get('view') == 'provider':
@@ -96,6 +99,20 @@ def materials(store, query):
     result.pop('manual_preheat_enabled', None)
     result.pop('stockless_print_enabled', None)
     return result
+
+
+def expanded_slot_topology(query):
+    if 'slot_topology' not in query:
+        return False
+    if query['slot_topology'] != 'ams':
+        raise ValueError('Unknown slot topology')
+    return True
+
+
+def project_client_slots(snapshot, expanded):
+    # Released Quack clients reject the entire snapshot on an unknown slot ID.
+    if not expanded:
+        snapshot['slots'] = [slot for slot in snapshot['slots'] if slot['id'] in SLOTS]
 
 
 def native_page(store, query):

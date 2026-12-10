@@ -32,6 +32,10 @@ jobs:
         env:
           PYTHONPATH: demo
         run: python -m unittest discover -s demo/tests -p 'test_*.py'
+      - name: Simulate REST authorization, cancel and ambiguous writes
+        run: |
+          python demo/smoke/test_release_tracked_rest_http.py
+          python demo/smoke/test_release_fault_http.py
       - name: Test dashboard controls and NFC navigation
         run: |
           for test in demo/tests/test_*.cjs; do

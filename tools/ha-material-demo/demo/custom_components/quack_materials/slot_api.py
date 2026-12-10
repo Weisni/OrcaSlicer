@@ -1,6 +1,7 @@
 """Admin-only HA adapter for coordinated material assignment."""
 from .slot_assignment import AssignmentCoordinator, CommandNotSent, PROFILES
 from .store import Conflict
+from .topology import combined_slots
 
 
 def printer_ready(hass, entity, stage_entity):
@@ -34,6 +35,16 @@ async def async_setup_assignment(hass, store, settings, publish):
     from homeassistant.components.http import HomeAssistantView
     from homeassistant.components.frontend import add_extra_js_url
     from homeassistant.helpers import entity_registry as er
+    from .ams import AmsTopology
+
+    _, saved = await hass.async_add_executor_job(store.ams_configuration)
+    topology = AmsTopology(hass, store, settings.get('printer_state_entity'), config.get('slots', {}), saved)
+
+    def read_slot(slot):
+        entity_id = coordinator.config['slots'].get(slot)
+        if not entity_id or not topology.slot_available(slot, entity_id):
+            return None
+        return slot_state(hass, entity_id)
 
     async def send(payload):
         # Restrict configured targets to the installed Bambu integration.
@@ -42,15 +53,17 @@ async def async_setup_assignment(hass, store, settings, publish):
             raise CommandNotSent('Configured slot is not a Bambu entity')
         if not printer_ready(hass, settings.get('printer_state_entity'), config['stage_entity']):
             raise CommandNotSent('Printer became busy or unavailable; no metadata command was sent')
-        state = slot_state(hass, payload['entity_id'])
-        if not state or not state['available'] or (payload['entity_id'] != config['slots'].get('EXT') and state.get('empty') is not False):
+        slot = next((name for name, entity_id in coordinator.config['slots'].items()
+                     if entity_id == payload['entity_id']), None)
+        state = read_slot(slot)
+        if not state or not state['available'] or (slot != 'EXT' and state.get('empty') is not False):
             raise CommandNotSent('Printer slot became unavailable or empty; no metadata command was sent')
         await hass.services.async_call('bambu_lab', 'set_filament', payload, blocking=True)
 
-    coordinator = AssignmentCoordinator(store, config, send,
-        lambda slot:slot_state(hass, config['slots'][slot]),
+    coordinator = AssignmentCoordinator(store, {'slots': topology.entities(saved)}, send, read_slot,
         lambda:printer_ready(hass, settings.get('printer_state_entity'), config['stage_entity']),
-        hass.async_add_executor_job)
+        hass.async_add_executor_job, active_slots=combined_slots(store.base_slots, saved))
+    coordinator.ams_topology = topology
     await hass.async_add_executor_job(coordinator.initialize)
 
     class AssignmentView(HomeAssistantView):
@@ -107,7 +120,7 @@ async def async_setup_assignment(hass, store, settings, publish):
                 return self.json({'error':'Invalid assignment request'}, status_code=400)
 
     hass.http.register_view(AssignmentView())
-    add_extra_js_url(hass, '/quack-materials/slot_picker.js?v=20261007.3')
+    add_extra_js_url(hass, '/quack-materials/slot_picker.js?v=20261207.0139')
     return coordinator
 
 

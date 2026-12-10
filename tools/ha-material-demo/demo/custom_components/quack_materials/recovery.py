@@ -87,7 +87,7 @@ def restore_recovery(bundle, destination, settings=None):
             if db.execute('PRAGMA quick_check').fetchone()[0]!='ok':raise ValueError('Recovery database integrity failed')
             # Imported bindings and journals must fit the requested topology
             # before publishing even a new destination database.
-            validate_deactivation(db, restored.active_slots)
+            validate_deactivation(db, restored.active_slots_for(db))
         snapshot=restored.snapshot()
         if any(s['available_mg']<0 for s in snapshot['spools']):raise ValueError('Recovery reservations exceed stock')
         created=False

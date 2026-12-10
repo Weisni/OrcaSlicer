@@ -1,5 +1,15 @@
 // Central inventory UI. Optional printer assignments use the validated coordinator.
 function escapeHtml(value) { return String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+const rollPermissionLabels = {
+  create: 'Rollen anlegen', edit: 'Rollendaten bearbeiten',
+  weigh: 'Restbestand ändern', archive: 'Rollen archivieren und wiederherstellen',
+};
+const isRainbowColor = value => /^#[a-f0-9]{6}$/i.test(value);
+const isRainbowPalette = colors => Array.isArray(colors) && colors.length>=2 && colors.length<=7 && colors.every(isRainbowColor);
+function rainbowGradient(colors) {
+  return isRainbowPalette(colors)
+    ? `linear-gradient(90deg,${[...colors, colors[0]].join(',')})` : '';
+}
 function rollColorName(hex) {
   if(!/^#[a-f0-9]{6}$/i.test(hex||''))return 'Unbekannt';
   const rgb=[1,3,5].map(i=>parseInt(hex.slice(i,i+2),16)/255),max=Math.max(...rgb),min=Math.min(...rgb),delta=max-min;
@@ -112,6 +122,187 @@ class QuackInventoryCard extends HTMLElement {
     }
     catch(e) { this.online=false; this.message=this.error(e); if (!this.editing) this.render(); }
     finally { this.loading=false; }
+  }
+  canCreateRoll() {
+    return this.canChangeRoll('create') || (this.online !== false && this.data?.can_create_roll === true);
+  }
+  canChangeRoll(permission) {
+    return this.online !== false && (this.data?.can_edit === true || this.data?.roll_permissions?.[permission] === true);
+  }
+  canManageAms() {
+    return this.online !== false && this.data?.can_manage_ams === true;
+  }
+  async showAmsManagement() {
+    if (!this.canManageAms()) return;
+    const box=this.sheet('AMS verwalten',
+      '<div data-ams-units></div><button type="button" data-ams-reload>AMS-Liste aktualisieren</button>');
+    const list=box.querySelector('[data-ams-units]'), reload=box.querySelector('[data-ams-reload]');
+    const close=box.querySelector('[data-close]'), status=box.querySelector('.sheet-error');
+    const e=escapeHtml;
+    let saving=false;
+
+    const change=async (unit,revision)=>{
+      if (saving || !this.canManageAms() || (!unit.active && !unit.available)) return;
+      saving=true;
+      close.disabled=true;
+      reload.disabled=true;
+      box.querySelectorAll('[data-ams-id]').forEach(button=>{button.disabled=true;});
+      status.textContent='';
+      let problem='';
+      try {
+        await this.api('ams',{id:unit.id,enabled:!unit.active,revision});
+        this.message=`${unit.label} ${unit.active?'deaktiviert':'aktiviert'}.`;
+      } catch (error) {
+        const code=Number(error?.status ?? error?.status_code ?? error?.statusCode ?? error?.code);
+        problem=code===409 ? `${this.error(error)} Bitte den aktuellen AMS-Status erneut prüfen.` : this.error(error);
+      }
+      try {
+        await this.refresh();
+        await load(problem);
+      } finally {
+        saving=false;
+        close.disabled=false;
+      }
+    };
+
+    const load=async (problem='')=>{
+      reload.disabled=true;
+      status.textContent=problem;
+      list.innerHTML='<p role="status">AMS-Liste wird geladen …</p>';
+      try {
+        const {revision,units}=await this.api('ams');
+        if (!box.isConnected) return;
+        const rows=units.map(unit=>{
+          const action=unit.active?'Deaktivieren':'Aktivieren';
+          const disabled=!this.canManageAms() || (!unit.active && !unit.available);
+          return `<li><b>${e(unit.label)}</b><p>${unit.active?'In HA aktiv':'In HA inaktiv'} · ${unit.available?'Am Drucker erkannt':'Nicht verfügbar'}<br>${unit.slots.map(e).join(' · ')}</p><button type="button" data-ams-id="${e(unit.id)}" aria-label="${e(unit.label+' '+action.toLowerCase())}" ${disabled?'disabled':''}>${action}</button></li>`;
+        }).join('');
+        list.innerHTML=rows?`<ul class="permission-list">${rows}</ul>`:
+          '<p>Kein zusätzliches AMS erkannt. Verbinde das AMS mit dem Drucker und aktualisiere die Liste. Falls es weiterhin fehlt, lade die Bambu Lab-Integration in den Einstellungen neu.</p>';
+        box.querySelectorAll('[data-ams-id]').forEach(button=>{
+          const unit=units.find(item=>item.id===Number(button.dataset.amsId));
+          button.onclick=()=>change(unit,revision);
+        });
+      } catch (error) {
+        list.innerHTML='';
+        status.textContent=[problem,`AMS-Liste konnte nicht geladen werden. ${this.error(error)}`].filter(Boolean).join(' ');
+      } finally {
+        reload.disabled=false;
+      }
+    };
+    reload.onclick=()=>load();
+    await load();
+  }
+  async showRollPermissions() {
+    if (this.data?.can_manage_roll_permissions!==true||this.online===false) return;
+    const settings=await this.api('roll_permissions'), e=escapeHtml;
+    if (!settings.available) {this.sheet('Berechtigungen','<p>Freigaben sind derzeit nicht verfügbar.</p>');return;}
+    const accounts=settings.accounts||[];
+    const rows=accounts.map(row=>{
+      const active=Object.entries(rollPermissionLabels).filter(([id])=>row.permissions?.[id]).map(([,label])=>label);
+      return `<li><b>${e(row.name)}</b><p>${e(active.join(' · ') || 'Keine Schreibrechte')}</p><button type="button" data-permission-account="${e(row.user_id)}" aria-label="${e('Rechte bearbeiten für '+row.name)}">Rechte bearbeiten</button></li>`;
+    }).join('');
+    const body=accounts.length?`<ul class="permission-list">${rows}</ul>`:'<p>Hier erscheinen aktive Nicht-Admin-Konten mit bestehendem Materialzugriff.</p>';
+    const box=this.sheet('Berechtigungen',body);
+    box.querySelectorAll('[data-permission-account]').forEach(button=>button.onclick=()=>{
+      const row=accounts.find(item=>item.user_id===button.dataset.permissionAccount);
+      if(!row||this.data?.can_manage_roll_permissions!==true||this.online===false)return;
+      const fields=Object.entries(rollPermissionLabels).map(([id,label])=>
+        `<label><input type="checkbox" name="${id}" ${row.permissions?.[id]?'checked':''}> ${e(label)}</label>`).join('');
+      this.editor(`Rechte für ${row.name}`,`<fieldset><legend>Filamentrollen</legend>${fields}</fieldset>`,async form=>{
+        const permissions=Object.fromEntries(Object.keys(rollPermissionLabels).map(id=>[id,form.has(id)]));
+        await this.api('roll_permissions',{user_id:row.user_id,permissions,expected:row.permissions});
+        this.message=`Rechte für ${row.name} gespeichert`;
+      },{submitLabel:'Rechte speichern',onSaved:()=>{void this.showRollPermissions().catch(error=>{this.message=this.error(error);this.render();});}});
+    });
+  }
+  rainbowSummary(roll) {
+    const preview=roll.rainbow_preview, gradient=rainbowGradient(preview?.colors);
+    const swatch=gradient ? `<span role="img" aria-label="${escapeHtml(preview.colors.join(', '))}" style="display:block;width:min(100%,16rem);height:12px;border-radius:4px;background:${gradient}"></span>` : '';
+    const readout=gradient ? `${escapeHtml(preview.spacing)} ${preview.grams?'g':'mm'} je Farbwechsel` : 'Kein Verlauf gespeichert';
+    const writable=this.data?.can_edit===true && this.online!==false;
+    const actions=writable ? `<div class="detail-actions">${this.rollButton('Verlauf bearbeiten','palette-outline','rainbow-edit',roll.uuid)}${gradient?this.rollButton('Verlauf entfernen','delete-outline','rainbow-remove',roll.uuid):''}</div>` : '';
+    return `<section aria-label="Regenbogen-Vorschau"><h4>Regenbogen-Vorschau</h4>${swatch}<p>${readout}</p>${actions}</section>`;
+  }
+  showRainbowEditor(id, remove) {
+    const roll=this.roll(id);
+    if (!roll || this.data?.can_edit!==true || this.online===false) throw Error('Bestand ist schreibgeschützt');
+    let revision=this.data.revision, attempt;
+    const preview=roll.rainbow_preview;
+    const body=`<p>${escapeHtml(rollDisplayName(roll))}</p><p data-rainbow-current></p>`;
+    const fields=body+(remove?'<p>Den gespeicherten Verlauf von dieser Rolle entfernen?</p>':this.rainbowFields(preview));
+    let readPreview;
+    const overlay=this.editor(remove?'Verlauf entfernen':'Regenbogen-Vorschau',fields,async form=>{
+      if (this.data?.can_edit!==true || this.online===false || this.busy) throw Error('Speichern derzeit nicht möglich');
+      const desired=remove?null:readPreview(form);
+      if (!attempt || JSON.stringify(attempt.rainbow_preview)!==JSON.stringify(desired)) {
+        attempt={spool_uuid:id,revision,request_key:newRequestId(),rainbow_preview:desired};
+      }
+      try { await this.action('rainbow_preview',attempt); }
+      catch(error) {
+        if (Number(error?.status ?? error?.status_code ?? error?.statusCode ?? error?.code)!==409) throw error;
+        await this.refresh();
+        if (this.online===false || !this.roll(id)) throw error;
+        revision=this.data.revision;
+        attempt=undefined;
+        const current=this.roll(id).rainbow_preview;
+        overlay.querySelector('[data-rainbow-current]').textContent=current
+          ? `Aktuell gespeichert: ${current.colors.join(' → ')} · ${current.spacing} ${current.grams?'g':'mm'}`
+          : 'Aktuell ist kein Verlauf gespeichert.';
+        throw Error('Die Rolle wurde zwischenzeitlich geändert. Prüfe den aktuellen Stand und speichere bei Bedarf erneut.');
+      }
+    },{submitLabel:remove?'Verlauf entfernen':'Speichern'});
+    if (!remove) readPreview=this.mountRainbowFields(overlay,roll);
+  }
+  rainbowFields(preview, selectable=false) {
+    const picker=selectable?`<label>Farbtyp<select name="color_type"><option value="solid">Einfarbig</option><option value="rainbow" ${preview?'selected':''}>Regenbogen (Farbverlauf)</option></select></label>`:'';
+    const inactive=selectable&&!preview?' hidden disabled':'';
+    return picker+`<fieldset data-rainbow-settings${inactive}><legend>Farbverlauf</legend>
+      <div data-rainbow-colors></div><button type="button" data-rainbow-add>Farbe hinzufügen</button>
+      ${this.field('spacing','Abstand je Farbwechsel',preview?.spacing ?? 150,'number',true)}
+      <label>Einheit<select name="unit"><option value="mm">Millimeter</option><option value="g" ${preview?.grams?'selected':''}>Gramm</option></select></label>
+      <span data-rainbow-gradient aria-hidden="true" style="display:block;height:16px;border-radius:4px;margin:12px 0"></span>
+      <small>Die Startfarbe im Projekt ist eine Schätzung.</small></fieldset>`;
+  }
+  mountRainbowFields(overlay, roll) {
+    const colors=roll.rainbow_preview?.colors.slice() || [isRainbowColor(roll.color)?roll.color:'#26A69A','#F06292'];
+    const colorType=overlay.querySelector('[name=color_type]');
+    if (colorType) {
+      const settings=overlay.querySelector('[data-rainbow-settings]');
+      colorType.onchange=()=>{settings.hidden=settings.disabled=colorType.value!=='rainbow';};
+    }
+    const rows=overlay.querySelector('[data-rainbow-colors]'), add=overlay.querySelector('[data-rainbow-add]');
+    const gradient=overlay.querySelector('[data-rainbow-gradient]');
+    const updatePreview=()=>{gradient.style.background=rainbowGradient(colors);};
+    const renderColors=()=>{
+      rows.innerHTML=colors.map((color,i)=>`<div data-rainbow-row><label>Farbe ${i+1}<input type="color" value="${color}"></label><button type="button" data-up aria-label="Farbe ${i+1} nach oben" ${i===0?'disabled':''}>↑</button><button type="button" data-down aria-label="Farbe ${i+1} nach unten" ${i===colors.length-1?'disabled':''}>↓</button><button type="button" data-remove aria-label="Farbe ${i+1} entfernen" ${colors.length<=2?'disabled':''}>×</button></div>`).join('');
+      rows.querySelectorAll('[data-rainbow-row]').forEach((row,i)=>{
+        const input=row.querySelector('input');
+        input.oninput=()=>{colors[i]=input.value;updatePreview();};
+        const move=(delta,direction)=>{
+          [colors[i],colors[i+delta]]=[colors[i+delta],colors[i]];
+          renderColors();
+          const moved=rows.children[i+delta];
+          const button=moved.querySelector(direction);
+          (button.disabled?moved.querySelector('input'):button).focus();
+        };
+        row.querySelector('[data-up]').onclick=()=>move(-1,'[data-up]');
+        row.querySelector('[data-down]').onclick=()=>move(1,'[data-down]');
+        row.querySelector('[data-remove]').onclick=()=>{
+          colors.splice(i,1);renderColors();rows.children[Math.min(i,colors.length-1)].querySelector('input').focus();
+        };
+      });
+      add.disabled=colors.length>=7;
+      updatePreview();
+    };
+    add.onclick=()=>{colors.push(colors.at(-1));renderColors();rows.lastElementChild.querySelector('input').focus();};
+    renderColors();
+    return form=>{
+      if (colorType && colorType.value!=='rainbow') return null;
+      const spacing=Number(form.get('spacing'));
+      if (!Number.isFinite(spacing) || spacing<=0) throw Error('Der Abstand muss größer als null sein.');
+      return {colors:colors.slice(),spacing,grams:form.get('unit')==='g'};
+    };
   }
   async action(name, data) {
     if (this.busy) return; this.busy=true;
@@ -512,7 +703,7 @@ class QuackInventoryCard extends HTMLElement {
     if(this.data&&!this.editing){this.render();if(['orders','costs'].includes(this.view))void this.refresh();}
   }
   label(value) {
-    return ({active:'Aktiv',draft:'Entwurf',completed:'Abgeschlossen',cancelled:'Storniert',failed:'Fehlgeschlagen',discarded:'Verworfen',quack_native:'QuackSlicer-Import',printing:'Druckt',reserved:'Reserviert',needs_review:'Prüfung nötig',archived:'Archiviert',estimated:'Geschätzt',measured:'Gewogen',unknown:'Unbekannt',quack_provider:'QuackSlicer',printer_observation:'Druckerbeobachtung',unassigned:'Ohne Auftrag',material:'Material',electricity:'Strom',machine_wear:'Maschinenverschleiß',maintenance:'Wartung',repair_reserve:'Reparaturrücklage',design:'Konstruktion',other:'Sonstiges'})[value]||value||'—';
+    return ({active:'Aktiv',draft:'Entwurf',completed:'Abgeschlossen',cancelled:'Storniert',failed:'Fehlgeschlagen',discarded:'Verworfen',quack_native:'QuackSlicer-Import',printing:'Druckt',paused:'Pausiert',reserved:'Reserviert',needs_review:'Prüfung nötig',archived:'Archiviert',estimated:'Geschätzt',measured:'Gewogen',unknown:'Unbekannt',quack_provider:'QuackSlicer',printer_observation:'Druckerbeobachtung',unassigned:'Ohne Auftrag',material:'Material',electricity:'Strom',machine_wear:'Maschinenverschleiß',maintenance:'Wartung',repair_reserve:'Reparaturrücklage',design:'Konstruktion',other:'Sonstiges'})[value]||value||'—';
   }
   invoiceLineCopy(line,currency='EUR') {
     if(line.cost_item_uuid)return {description:line.description,detail:`${(line.quantity_milli/1000).toLocaleString('de-DE',{maximumFractionDigits:3})} × ${this.unitCost(line.unit_price_micros,currency)}`};
@@ -534,7 +725,7 @@ class QuackInventoryCard extends HTMLElement {
     const orderFor=r=>orders.find(o=>o.id===r.customer_order_uuid);
     const mass=r=>view==='prints'?(r.settlement?.consumption?Object.values(r.settlement.consumption).reduce((a,b)=>a+b,0):null):r.available_mg;
     const slotFor=r=>(d.slots||[]).find(slot=>slot.spool_uuid===r.uuid)?.id||'';
-    const searchable=r=>[r.product,r.manufacturer,r.material_type,r.color,this.colorFamily(r.color),r.material_preset,r.uuid,r.id,r.title,r.order_number,r.name,r.email,r.phone,r.contact_name,r.note,r.event_type,r.spool_id,r.job_id,this.label(r.status||r.state),customerName(r.customer_id||orderFor(r)?.customer_id),orderFor(r)?.title,orderFor(r)?.order_number,(d.spools||[]).find(p=>p.uuid===r.spool_id)?.product].join(' ').toLocaleLowerCase('de-DE');
+    const searchable=r=>[r.product,r.manufacturer,r.material_type,r.color,this.rollColorFamily(r),r.material_preset,r.uuid,r.id,r.title,r.order_number,r.name,r.email,r.phone,r.contact_name,r.note,r.event_type,r.spool_id,r.job_id,this.label(r.status||r.state),customerName(r.customer_id||orderFor(r)?.customer_id),orderFor(r)?.title,orderFor(r)?.order_number,(d.spools||[]).find(p=>p.uuid===r.spool_id)?.product].join(' ').toLocaleLowerCase('de-DE');
     const query=(view===this.view?this.query:s.query)||'';
     rows=rows.filter(r=>{
       const archived=r.archived||r.status==='archived';
@@ -542,7 +733,7 @@ class QuackInventoryCard extends HTMLElement {
       if(query.trim()&&!query.trim().toLocaleLowerCase('de-DE').split(/\s+/).every(term=>searchable(r).includes(term)))return false;
       if(f.material&&r.material_type!==f.material)return false;
       if(f.manufacturer&&r.manufacturer!==f.manufacturer)return false;
-      if(f.color&&this.colorFamily(r.color)!==f.color)return false;
+      if(f.color&&this.rollColorFamily(r)!==f.color)return false;
       if(f.slot&&(f.slot==='unassigned'?!!slotFor(r):f.slot==='assigned'?!slotFor(r):slotFor(r)!==f.slot))return false;
       if(f.min&&!(mass(r)!=null&&mass(r)>=Number(String(f.min).replace(',','.'))*1000))return false;
       if(f.max&&!(mass(r)!=null&&mass(r)<=Number(String(f.max).replace(',','.'))*1000))return false;
@@ -570,7 +761,7 @@ class QuackInventoryCard extends HTMLElement {
     return `<a class="roll-action" href="${escapeHtml(url)}" title="${escapeHtml(label)}" aria-label="${escapeHtml(label)}"><ha-icon icon="mdi:${escapeHtml(icon)}" aria-hidden="true"></ha-icon></a>`;
   }
   button(label,action,id='',disabled=false) {
-    const icons={'preheat':'radiator','preheat-refresh':'refresh','preheat-cancel':'cancel','preheat-retry':'restart','preheat-skip':'skip-next','preheat-extend':'timer-plus-outline','nfc-settings':'cellphone-cog','label-nfc-confirm':'check-circle-outline','label-reset':'backup-restore','new-roll':'plus','new-customer':'account-plus','new-order':'clipboard-plus-outline','mark-paid':'cash-check','cost-statement':'file-document-outline','restart-review':'restart-alert','new-extra-cost':'plus','edit-extra-cost':'pencil','remove-extra-cost':'delete-outline','edit-roll':'pencil','edit-customer':'pencil','edit-order':'pencil','cost-order':'clipboard-text-search-outline','cost-customer':'account-cash-outline','cost-job':'cash-multiple','assign-order':'clipboard-arrow-right-outline','archive-customer':'archive','archive-order':'archive','open-invoice':'file-document-outline','create-invoice':'file-document-plus-outline','print-document':'printer','download-html':'file-download-outline','download-text':'text-box-outline','clear':'link-off','scan':'qrcode-scan','nfc-link':'cellphone-nfc','nfc-unlink':'cellphone-off','reconcile':'scale','reconcile-provider':'scale','set-print-status':'clipboard-edit-outline','discard-provider':'cancel','correct-consumption':'pencil','export-recovery':'database-export-outline','roll-details':'information-outline','customer-details':'account-search-outline','slot-pick':'tray-arrow-down','customer-new-order':'clipboard-plus-outline','reset-filters':'filter-remove-outline','prev-page':'chevron-left','next-page':'chevron-right','refresh':'refresh'};
+    const icons={'preheat':'radiator','preheat-refresh':'refresh','preheat-cancel':'cancel','preheat-retry':'restart','preheat-skip':'skip-next','preheat-extend':'timer-plus-outline','nfc-settings':'cellphone-cog','label-nfc-confirm':'check-circle-outline','label-reset':'backup-restore','new-roll':'plus','new-customer':'account-plus','new-order':'clipboard-plus-outline','mark-paid':'cash-check','cost-statement':'file-document-outline','restart-review':'restart-alert','new-extra-cost':'plus','edit-extra-cost':'pencil','remove-extra-cost':'delete-outline','edit-roll':'pencil','edit-customer':'pencil','edit-order':'pencil','cost-order':'clipboard-text-search-outline','cost-customer':'account-cash-outline','cost-job':'cash-multiple','assign-order':'clipboard-arrow-right-outline','archive-customer':'archive','archive-order':'archive','open-invoice':'file-document-outline','create-invoice':'file-document-plus-outline','print-document':'printer','download-html':'file-download-outline','download-text':'text-box-outline','clear':'link-off','scan':'qrcode-scan','nfc-link':'cellphone-nfc','nfc-unlink':'cellphone-off','reconcile':'scale','reconcile-provider':'scale','set-print-status':'clipboard-edit-outline','edit-print-status':'clipboard-edit-outline','discard-provider':'cancel','correct-consumption':'pencil','export-recovery':'database-export-outline','roll-details':'information-outline','customer-details':'account-search-outline','slot-pick':'tray-arrow-down','customer-new-order':'clipboard-plus-outline','reset-filters':'filter-remove-outline','prev-page':'chevron-left','next-page':'chevron-right','refresh':'refresh'};
     if(action.startsWith('archive-')){const record=(action.endsWith('order')?this.data?.orders:this.data?.customers)?.find(r=>r.id===id);if(record?.archived)return this.rollButton(label,'archive-arrow-up',action,id,disabled);}
     return this.rollButton(label,icons[action]||'information-outline',action,id,disabled);
   }
@@ -581,7 +772,7 @@ class QuackInventoryCard extends HTMLElement {
     let filters='';
     if(['rolls','orders','customers'].includes(this.view))filters+=select('archive','Archiv',[['active','Ausgeblendet'],['all','Einschließen'],['archived','Nur Archiv']]);
     if(this.view==='rolls'){
-      filters+=select('material','Material',unique(d.spools,'material_type').map(v=>[v,v]))+select('manufacturer','Hersteller',unique(d.spools,'manufacturer').map(v=>[v,v]))+select('color','Farbe',[...new Set((d.spools||[]).map(r=>this.colorFamily(r.color)))].sort().map(v=>[v,v]));
+      filters+=select('material','Material',unique(d.spools,'material_type').map(v=>[v,v]))+select('manufacturer','Hersteller',unique(d.spools,'manufacturer').map(v=>[v,v]))+select('color','Farbe',[...new Set((d.spools||[]).map(r=>this.rollColorFamily(r)))].sort().map(v=>[v,v]));
       filters+=select('slot','Zuordnung',[['unassigned','Nicht zugeordnet'],['assigned','Im Drucker'],...(d.slots||[]).map(v=>[v.id,v.id])]);
       filters+=`<label>Mind. verfügbar (g)<input data-filter="min" type="text" inputmode="decimal" value="${e(f.min||'')}" placeholder="0"></label><label>Max. verfügbar (g)<input data-filter="max" type="text" inputmode="decimal" value="${e(f.max||'')}" placeholder="Unbegrenzt"></label>`;
       filters+=select('quality','Bestandsqualität',[['measured','Gewogen'],['estimated','Geschätzt'],['unknown','Unbekannt']])+select('profile','Materialprofil',[['present','Eigener Preset'],['missing','Standardauswahl']]);
@@ -613,26 +804,41 @@ class QuackInventoryCard extends HTMLElement {
     const e=escapeHtml;
     if(!r)return '<div class="slot-empty"><b>Keine Rolle zugeordnet</b><p>Rolle aus dem Bestand auswählen</p></div>';
     const remaining=r.remaining_mg==null?'Unbekannt':this.grams(r.remaining_mg)+' g';
-    return `<div class="slot-roll-summary">${this.spoolGauge(r)}<div class="roll-identity"><span class="roll-brand">${e(r.manufacturer||'Unbekannte Marke')}<span class="roll-material">${e(r.material_type||'—')}</span></span><strong class="roll-product" title="${e(rollDisplayName(r))}">${e(rollDisplayName(r))}</strong><span class="roll-quick"><span class="roll-remaining" title="Restbestand · ${e(this.label(r.weight_quality||'unknown'))}">${e(remaining)}</span>${this.labelBadges(r.uuid)}</span><span class="slot-color">${e(this.colorFamily(r.color))} · ${e(r.color||'—')}</span></div></div><small>Verfügbar: ${r.available_mg==null?'Unbekannt':this.grams(r.available_mg)+' g'} · Reserviert: ${r.reserved_mg==null?'Unbekannt':this.grams(r.reserved_mg)+' g'}</small>`;
+    return `<div class="slot-roll-summary">${this.spoolGauge(r)}<div class="roll-identity"><span class="roll-brand">${e(r.manufacturer||'Unbekannte Marke')}<span class="roll-material">${e(r.material_type||'—')}</span></span><strong class="roll-product" title="${e(rollDisplayName(r))}">${e(rollDisplayName(r))}</strong><span class="roll-quick"><span class="roll-remaining" title="Restbestand · ${e(this.label(r.weight_quality||'unknown'))}">${e(remaining)}</span>${this.labelBadges(r.uuid)}</span><span class="slot-color">${e(this.rollColorLabel(r))}</span></div></div><small>Verfügbar: ${r.available_mg==null?'Unbekannt':this.grams(r.available_mg)+' g'} · Reserviert: ${r.reserved_mg==null?'Unbekannt':this.grams(r.reserved_mg)+' g'}</small>`;
   }
   spoolGauge(roll) {
     const e=escapeHtml,color=/^#[a-f0-9]{6}$/i.test(roll.color)?roll.color:'#8e9ba9';
     const known=Number.isFinite(roll.remaining_mg)&&roll.remaining_mg>=0&&Number.isFinite(roll.nominal_mg)&&roll.nominal_mg>0;
     const raw=known?roll.remaining_mg/roll.nominal_mg*100:null,percent=known?Math.max(0,Math.min(100,raw)):null;
     const description=known?`${this.grams(roll.remaining_mg)} g von ${this.grams(roll.nominal_mg)} g Nennmenge${raw>100?' · über der Nennmenge':''}`:'Füllstand unbekannt – Restbestand oder Nennmenge fehlt';
-    return `<span class="spool-gauge" role="img" aria-label="${e(this.colorFamily(color)+' · '+description)}" title="${e(description)}"><svg viewBox="0 0 56 56" aria-hidden="true"><circle class="spool-rim" style="stroke:${color}" cx="28" cy="28" r="25"/><circle class="spool-track" cx="28" cy="28" r="18"/><circle class="spool-fill" cx="28" cy="28" r="18" pathLength="100" stroke="${color}" ${known?`stroke-dasharray="${percent} 100"`:'stroke-dasharray="4 4" opacity=".35"'} transform="rotate(-90 28 28)"/><circle class="spool-hub" cx="28" cy="28" r="6"/></svg><span class="spool-percent">${known?Math.round(raw)+'%':'?'}</span></span>`;
+    const palette=roll.rainbow_preview?.colors;
+    const rainbow=isRainbowPalette(palette);
+    const gradientId=e('roll-rainbow-'+roll.uuid);
+    const stops=rainbow?[...palette,palette[0]].map((stop,index)=>
+      `<stop offset="${index/palette.length}" stop-color="${stop}"/>`).join(''):'';
+    const gradient=rainbow?`<defs><linearGradient id="${gradientId}">${stops}</linearGradient></defs>`:'';
+    const paint=rainbow?`url(#${gradientId})`:color;
+    const colorName=rainbow?'Regenbogen':this.colorFamily(color);
+    return `<span class="spool-gauge" role="img" aria-label="${e(colorName+' · '+description)}" title="${e(description)}"><svg viewBox="0 0 56 56" aria-hidden="true">${gradient}<circle class="spool-rim" style="stroke:${paint}" cx="28" cy="28" r="25"/><circle class="spool-track" cx="28" cy="28" r="18"/><circle class="spool-fill" cx="28" cy="28" r="18" pathLength="100" stroke="${paint}" ${known?`stroke-dasharray="${percent} 100"`:'stroke-dasharray="4 4" opacity=".35"'} transform="rotate(-90 28 28)"/><circle class="spool-hub" cx="28" cy="28" r="6"/></svg><span class="spool-percent">${known?Math.round(raw)+'%':'?'}</span></span>`;
+  }
+  rollColorFamily(roll) {
+    return isRainbowPalette(roll.rainbow_preview?.colors)?'Regenbogen':this.colorFamily(roll.color);
+  }
+  rollColorLabel(roll) {
+    const family=this.rollColorFamily(roll);
+    return family==='Regenbogen'?family+' · '+roll.rainbow_preview.colors.join(' → '):family+' · '+(roll.color||'—');
   }
   rollCards(rows,locked) {
     const e=escapeHtml;this.expandedRolls??=new Set();
     return `<div class="roll-list">${rows.map(r=>{
       const slot=this.data.slots?.find(s=>s.spool_uuid===r.uuid)?.id||'—',archived=r.status==='archived';
       const remaining=r.remaining_mg==null?'Unbekannt':this.grams(r.remaining_mg)+' g';
-      return `<details class="roll-card" data-roll="${e(r.uuid)}" ${this.expandedRolls.has(r.uuid)?'open':''}><summary class="roll-summary">${this.spoolGauge(r)}<span class="roll-identity"><span class="roll-brand">${e(r.manufacturer||'Unbekannte Marke')}<span class="roll-material">${e(r.material_type||'—')}</span></span><strong class="roll-product" title="${e(rollDisplayName(r))}">${e(rollDisplayName(r))}</strong><span class="roll-quick"><span class="roll-remaining" title="Restbestand · ${e(this.label(r.weight_quality||'unknown'))}">${e(remaining)}</span><span class="roll-slot" title="Zugeordneter Druckerslot">${e(slot)}</span>${this.labelBadges(r.uuid)}${archived?'<span class="muted">Archiv</span>':''}</span></span><span class="roll-chevron" aria-hidden="true">⌄</span></summary><div class="roll-expanded"><dl><div><dt>Farbe</dt><dd>${e(this.colorFamily(r.color))} · ${e(r.color||'—')}</dd></div><div><dt>Materialprofil</dt><dd>${e(materialProfileLabel(r))}</dd></div><div><dt>Verfügbar / reserviert</dt><dd>${r.available_mg==null?'Unbekannt':this.grams(r.available_mg)+' g'} / ${this.grams(r.reserved_mg)} g</dd></div><div><dt>Nennmenge</dt><dd>${Number.isFinite(r.nominal_mg)&&r.nominal_mg>0?this.grams(r.nominal_mg)+' g':'Unbekannt'}</dd></div><div><dt>Bestandsqualität</dt><dd>${e(this.label(r.weight_quality||'unknown'))}</dd></div><div><dt>Rollenpreis</dt><dd>${this.money(r.material_price_per_kg_micros)}/kg</dd></div><div><dt>Rollen-ID</dt><dd><code>${e(r.uuid)}</code></dd></div></dl><div class="detail-actions">${this.rollButton('Rolle zuordnen','tray-arrow-down','assign-roll',r.uuid,locked||archived||r.remaining_mg===0)}${this.rollButton('Rolle bearbeiten','pencil','edit-roll',r.uuid,locked||archived)}${this.rollButton('Restbestand wiegen','scale','weigh',r.uuid,locked||archived)}${this.rollButton('QR-Etikett','qrcode','label',r.uuid)}${this.rollButton('NFC schreiben','nfc','nfc-write',r.uuid,locked||!window.QuackNfc?.canWrite(this._hass),'Benötigt die NFC-fähige Companion-App')}${this.button('Rollendetails','roll-details',r.uuid)}${this.rollButton(archived?'Wiederherstellen':'Archivieren',archived?'archive-arrow-up':'archive',archived?'restore':'archive',r.uuid,locked)}</div></div></details>`;
+      return `<details class="roll-card" data-roll="${e(r.uuid)}" ${this.expandedRolls.has(r.uuid)?'open':''}><summary class="roll-summary">${this.spoolGauge(r)}<span class="roll-identity"><span class="roll-brand">${e(r.manufacturer||'Unbekannte Marke')}<span class="roll-material">${e(r.material_type||'—')}</span></span><strong class="roll-product" title="${e(rollDisplayName(r))}">${e(rollDisplayName(r))}</strong><span class="roll-quick"><span class="roll-remaining" title="Restbestand · ${e(this.label(r.weight_quality||'unknown'))}">${e(remaining)}</span><span class="roll-slot" title="Zugeordneter Druckerslot">${e(slot)}</span>${this.labelBadges(r.uuid)}${archived?'<span class="muted">Archiv</span>':''}</span></span><span class="roll-chevron" aria-hidden="true">⌄</span></summary><div class="roll-expanded"><dl><div><dt>Farbe</dt><dd>${e(this.rollColorLabel(r))}</dd></div><div><dt>Materialprofil</dt><dd>${e(materialProfileLabel(r))}</dd></div><div><dt>Verfügbar / reserviert</dt><dd>${r.available_mg==null?'Unbekannt':this.grams(r.available_mg)+' g'} / ${this.grams(r.reserved_mg)} g</dd></div><div><dt>Nennmenge</dt><dd>${Number.isFinite(r.nominal_mg)&&r.nominal_mg>0?this.grams(r.nominal_mg)+' g':'Unbekannt'}</dd></div><div><dt>Bestandsqualität</dt><dd>${e(this.label(r.weight_quality||'unknown'))}</dd></div><div><dt>Rollenpreis</dt><dd>${this.money(r.material_price_per_kg_micros)}/kg</dd></div><div><dt>Rollen-ID</dt><dd><code>${e(r.uuid)}</code></dd></div></dl><div class="detail-actions">${this.rollButton('Rolle zuordnen','tray-arrow-down','assign-roll',r.uuid,locked||archived||r.remaining_mg===0)}${this.rollButton('Rolle bearbeiten','pencil','edit-roll',r.uuid,!this.canChangeRoll('edit')||archived)}${this.rollButton('Restbestand wiegen','scale','weigh',r.uuid,!this.canChangeRoll('weigh')||archived)}${this.rollButton('QR-Etikett','qrcode','label',r.uuid)}${this.rollButton('NFC schreiben','nfc','nfc-write',r.uuid,locked||!window.QuackNfc?.canWrite(this._hass),'Benötigt die NFC-fähige Companion-App')}${this.button('Rollendetails','roll-details',r.uuid)}${this.rollButton(archived?'Wiederherstellen':'Archivieren',archived?'archive-arrow-up':'archive',archived?'restore':'archive',r.uuid,!this.canChangeRoll('archive'))}</div>${this.rainbowSummary(r)}</div></details>`;
     }).join('')||'<p class="notice">Keine passenden Rollen. Filter zurücksetzen oder Archiv einschließen.</p>'}</div>`;
   }
   rollDetails(id) {
     const r=this.roll(id);if(!r)return;const e=escapeHtml,locked=!this.data.can_edit||this.online===false,archived=r.status==='archived';
-    const box=this.sheet(rollDisplayName(r),`<p>${e(r.manufacturer)} · ${e(r.material_type)} · ${e(this.label(r.status))}</p><p><b>${r.remaining_mg==null?'Unbekannt':this.grams(r.remaining_mg)+' g'} Restbestand</b> · ${r.available_mg==null?'Unbekannt':this.grams(r.available_mg)+' g'} verfügbar · ${this.grams(r.reserved_mg)} g reserviert<br>${e(this.label(r.weight_quality))} · ${this.money(r.material_price_per_kg_micros)}/kg</p><p>Materialprofil: ${e(materialProfileLabel(r))}</p><p>Druckerersatz: ${e(r.bambu_material||'Nicht konfiguriert')} · ${e(r.color)}</p><p><code>${e(id)}</code></p><div class="detail-actions">${this.rollButton('Rolle zuordnen','tray-arrow-down','assign-roll',id,locked||archived||r.remaining_mg===0)}${this.rollButton('Rolle bearbeiten','pencil','edit-roll',id,locked||archived)}${this.rollButton('Restbestand wiegen','scale','weigh',id,locked||archived)}${this.rollButton('QR-Etikett','qrcode','label',id)}${this.rollButton('NFC schreiben','nfc','nfc-write',id,locked||!window.QuackNfc?.canWrite(this._hass),'Benötigt die NFC-fähige Companion-App')}${this.rollButton(archived?'Wiederherstellen':'Archivieren',archived?'archive-arrow-up':'archive',archived?'restore':'archive',id,locked)}${this.viewLink('history','Bestandsverlauf','history',{roll:id})}${this.button('NFC-Schreiben bestätigen','label-nfc-confirm',id,locked)}${this.button('NFC-Bestätigung zurücksetzen','label-reset',id,locked)}</div>`);
+    const box=this.sheet(rollDisplayName(r),`<p>${e(r.manufacturer)} · ${e(r.material_type)} · ${e(this.label(r.status))}</p><p><b>${r.remaining_mg==null?'Unbekannt':this.grams(r.remaining_mg)+' g'} Restbestand</b> · ${r.available_mg==null?'Unbekannt':this.grams(r.available_mg)+' g'} verfügbar · ${this.grams(r.reserved_mg)} g reserviert<br>${e(this.label(r.weight_quality))} · ${this.money(r.material_price_per_kg_micros)}/kg</p><p>Materialprofil: ${e(materialProfileLabel(r))}</p><p>Druckerersatz: ${e(r.bambu_material||'Nicht konfiguriert')} · ${e(r.color)}</p><p><code>${e(id)}</code></p><div class="detail-actions">${this.rollButton('Rolle zuordnen','tray-arrow-down','assign-roll',id,locked||archived||r.remaining_mg===0)}${this.rollButton('Rolle bearbeiten','pencil','edit-roll',id,!this.canChangeRoll('edit')||archived)}${this.rollButton('Restbestand wiegen','scale','weigh',id,!this.canChangeRoll('weigh')||archived)}${this.rollButton('QR-Etikett','qrcode','label',id)}${this.rollButton('NFC schreiben','nfc','nfc-write',id,locked||!window.QuackNfc?.canWrite(this._hass),'Benötigt die NFC-fähige Companion-App')}${this.rollButton(archived?'Wiederherstellen':'Archivieren',archived?'archive-arrow-up':'archive',archived?'restore':'archive',id,!this.canChangeRoll('archive'))}${this.viewLink('history','Bestandsverlauf','history',{roll:id})}${this.button('NFC-Schreiben bestätigen','label-nfc-confirm',id,locked)}${this.button('NFC-Bestätigung zurücksetzen','label-reset',id,locked)}</div>`);
     this.bindActions(box);
   }
   customerDetails(id) {
@@ -700,7 +906,7 @@ class QuackInventoryCard extends HTMLElement {
       const rows=this.workspaceRows(),total=rows.length;const pages=Math.max(1,Math.ceil(total/s.size));s.page=Math.min(Math.max(1,s.page),pages);const page=rows.slice((s.page-1)*s.size,s.page*s.size);
       if(!['slots','sync','costs'].includes(this.view))paging=`<div class="pagination"><span>${total} Treffer · Seite ${s.page} von ${pages}</span><div>${this.button('Vorherige Seite','prev-page','',s.page===1)}${this.button('Nächste Seite','next-page','',s.page===pages)}</div></div>`;
       if(this.view==='rolls'){
-        top=this.button('Neue Rolle','new-roll','',locked);
+        top=this.button('Neue Rolle','new-roll','',!this.canCreateRoll());
         content=this.rollCards(page,locked);
       }else if(this.view==='orders'){
         top=this.button('Neuer Auftrag','new-order','',locked);
@@ -708,7 +914,7 @@ class QuackInventoryCard extends HTMLElement {
       }else if(this.view==='customers'){
         top=this.button('Neuer Kunde','new-customer','',locked);content=this.listTable([['Kunde','name'],['Kontakt',''],['Offene Aufträge',''],['Aktionen','']],page.map(c=>[`<b>${e(c.name)}</b>${c.archived?'<small>Archiviert</small>':''}`,`${e(c.contact_name||'—')}<small>${e(c.email)} ${e(c.phone)}</small>`,String((d.orders||[]).filter(o=>o.customer_id===c.id&&!o.archived&&['active','draft'].includes(o.status)).length),`${this.button('Kundendetails','customer-details',c.id)}${this.button('Auftrag für diesen Kunden anlegen','customer-new-order',c.id,locked||c.archived)}`]));
       }else if(this.view==='prints'){
-        content=this.listTable([['Druck','name'],['Zeit','date'],['Status','status'],['Verbrauch','available'],['Auftrag / Kunde','customer'],['Aktionen','']],page.map(j=>{const o=d.orders?.find(o=>o.id===j.customer_order_uuid);return [`<b>${e(j.name)}</b><small>${e(this.label(j.source))}</small>`,e(j.created_at?new Date(j.created_at).toLocaleString('de-DE'):'—'),`<span class="badge">${e(this.label(j.state))}</span>${this.preheatSummary(j.uuid)}`,j.settlement?`${this.grams(Object.values(j.settlement.consumption||{}).reduce((a,b)=>a+b,0))} g<small>${e(this.label(j.settlement.quality))}${j.settlement.estimation?' · automatisch':''}${j.settlement.corrected?' · korrigiert':''}</small>`:'<span class="muted">Unbekannt / offen</span>',`${e(o?.title||'Ohne Auftrag')}<small>${e(d.customers?.find(c=>c.id===o?.customer_id)?.name||'')}</small>`,`${this.button('Auftrag ändern','assign-order',j.uuid,locked||o?.archived)}${this.button('Druckkosten','cost-job',j.uuid)}${j.source==='quack_provider'&&!j.settlement?this.button('Status ändern','set-print-status',j.uuid,locked):''}${j.settlement&&Object.keys(j.settlement.consumption||{}).length&&j.source==='quack_provider'?this.button('Verbrauch korrigieren','correct-consumption',j.uuid,locked):''}${j.can_discard_provider?this.button('Übertragung abgebrochen – Druck nicht gestartet','discard-provider',j.uuid,locked):''}${j.stockless_attempt&&j.state==='reserved'&&!j.settlement?this.button('Nicht gestarteten Druck freigeben','release-stockless',j.uuid,locked):''}${j.can_reconcile_provider?this.button('Verbrauch prüfen','reconcile-provider',j.uuid,locked):j.state==='needs_review'&&(j.source==='printer_observation'||(j.stockless_attempt&&['finish','failed'].includes(j.observed_outcome)))?this.button('Verbrauch prüfen','reconcile',j.uuid,locked):''}`];}));
+        content=this.listTable([['Druck','name'],['Zeit','date'],['Status','status'],['Verbrauch','available'],['Auftrag / Kunde','customer'],['Aktionen','']],page.map(j=>{const o=d.orders?.find(o=>o.id===j.customer_order_uuid);return [`<b>${e(j.name)}</b><small>${e(this.label(j.source))}</small>`,e(j.created_at?new Date(j.created_at).toLocaleString('de-DE'):'—'),`<span class="badge">${e(this.label(j.state))}</span>${j.status_manually_set?'<small>Manuell korrigiert</small>':''}${this.preheatSummary(j.uuid)}`,j.settlement?`${this.grams(Object.values(j.settlement.consumption||{}).reduce((a,b)=>a+b,0))} g<small>${e(this.label(j.settlement.quality))}${j.settlement.estimation?' · automatisch':''}${j.settlement.corrected?' · korrigiert':''}</small>`:'<span class="muted">Unbekannt / offen</span>',`${e(o?.title||'Ohne Auftrag')}<small>${e(d.customers?.find(c=>c.id===o?.customer_id)?.name||'')}</small>`,`${this.button('Auftrag ändern','assign-order',j.uuid,locked||o?.archived)}${this.button('Druckkosten','cost-job',j.uuid)}${this.button('Status ändern','edit-print-status',j.uuid,locked)}${j.source==='quack_provider'&&!j.settlement?this.button('Verbrauch abschließen','set-print-status',j.uuid,locked):''}${j.settlement&&Object.keys(j.settlement.consumption||{}).length&&j.source==='quack_provider'?this.button('Verbrauch korrigieren','correct-consumption',j.uuid,locked):''}${j.can_discard_provider?this.button('Übertragung abgebrochen – Druck nicht gestartet','discard-provider',j.uuid,locked):''}${j.stockless_attempt&&j.state==='reserved'&&!j.settlement?this.button('Nicht gestarteten Druck freigeben','release-stockless',j.uuid,locked):''}${j.can_reconcile_provider?this.button('Verbrauch prüfen','reconcile-provider',j.uuid,locked):(j.inventory_state||j.state)==='needs_review'&&(j.source==='printer_observation'||(j.stockless_attempt&&['finish','failed'].includes(j.observed_outcome)))?this.button('Verbrauch prüfen','reconcile',j.uuid,locked):''}`];}));
       }else if(this.view==='history'){
         content=this.listTable([['Zeit','date'],['Rolle','name'],['Änderung','amount'],['Grund / Druck','']],page.map(r=>[e(new Date(r.created_at).toLocaleString('de-DE')),e(rollDisplayName(this.roll(r.spool_id))||r.spool_id),this.grams(r.delta_mg)+' g',`${e(this.label(r.event_type))}<small>${e(r.note)} · ${e(r.job_id)}</small>`]));
       }else if(this.view==='slots'){
@@ -722,7 +928,7 @@ class QuackInventoryCard extends HTMLElement {
       const linked=new URL(location.href).searchParams.get('spool');if(linked&&this.view==='rolls'&&!this.rememberedFilamentCheck()){let r;try{r=this.roll(decodeSpool(linked));}catch(_){}content=`<div class="notice">${r?e(rollDisplayName(r))+' · '+e(this.label(r.status)):'Unbekannte Rollen-UUID'} ${r?this.button('Slot auswählen','select-slot',r.uuid,locked||r.status==='archived'||r.remaining_mg===0):''}</div>`+content;}
     }
     if(d?.restart_reviews?.length)content=`<section class="notice" role="status"><b>Druckprüfung nach HA-Neustart</b><p>Zuordnung oder Verbrauch ist noch offen.</p>${d.restart_reviews.map(review=>`<div>${e(review.name)} ${this.button('Druck nach HA-Neustart prüfen','restart-review',review.job_uuid,locked)}</div>`).join('')}</section>`+content;
-    this.shadowRoot.innerHTML=`<style>${WORKSPACE_CSS}.slot-card{min-width:0}.slot-card h3{margin:0 0 14px}.slot-roll-summary{display:grid;grid-template-columns:56px minmax(0,1fr);gap:12px;margin-bottom:14px;align-items:center}.slot-roll-summary .roll-product{white-space:normal;overflow-wrap:anywhere}.slot-color{font-size:11px;color:var(--secondary-text-color,#b0bbc6);overflow-wrap:anywhere}.slot-empty{min-height:102px}.slot-card>small{display:block;overflow-wrap:anywhere;margin-bottom:6px}.slot-card>button{margin-top:8px}</style><article><header class="workspace-header"><div><small>Material & Aufträge</small><h1>${e(titles)}</h1></div><div class="header-actions">${top}${this.button('Aktualisieren','refresh')}<details class="tools"><summary title="Werkzeuge" aria-label="Werkzeuge"><ha-icon icon="mdi:dots-vertical" aria-hidden="true"></ha-icon></summary><div>${this.viewLink('history','Bestandsverlauf','history')}${this.viewLink('sync','Synchronisierung','sync')}${this.view!=='rolls'?this.viewLink('rolls','Rollen','package-variant'):''}</div></details></div></header><div class="status" role="status">${e(this.message)}</div>${!['slots','sync','costs'].includes(this.view)?this.toolbar():''}${content}${paging}</article>`;
+    this.shadowRoot.innerHTML=`<style>${WORKSPACE_CSS}.slot-card{min-width:0}.slot-card h3{margin:0 0 14px}.slot-roll-summary{display:grid;grid-template-columns:56px minmax(0,1fr);gap:12px;margin-bottom:14px;align-items:center}.slot-roll-summary .roll-product{white-space:normal;overflow-wrap:anywhere}.slot-color{font-size:11px;color:var(--secondary-text-color,#b0bbc6);overflow-wrap:anywhere}.slot-empty{min-height:102px}.slot-card>small{display:block;overflow-wrap:anywhere;margin-bottom:6px}.slot-card>button{margin-top:8px}.permission-list{list-style:none;padding:0}.permission-list li{padding:10px 0;border-top:1px solid var(--divider-color)}.permission-list li p{margin:4px 0}.header-actions{flex-wrap:wrap}</style><article><header class="workspace-header"><div><small>Material & Aufträge</small><h1>${e(titles)}</h1></div><div class="header-actions">${top}${this.canManageAms()?'<button type="button" class="roll-action" style="width:auto;padding:0 10px" data-action="ams-management"><ha-icon icon="mdi:tray-full" aria-hidden="true"></ha-icon> AMS verwalten</button>':''}${d?.can_manage_roll_permissions===true&&this.online!==false?'<button type="button" class="roll-action" style="width:auto;padding:0 10px" data-action="roll-permissions"><ha-icon icon="mdi:shield-account-outline" aria-hidden="true"></ha-icon> Berechtigungen</button>':''}${this.button('Aktualisieren','refresh')}<details class="tools"><summary title="Werkzeuge" aria-label="Werkzeuge"><ha-icon icon="mdi:dots-vertical" aria-hidden="true"></ha-icon></summary><div>${this.viewLink('history','Bestandsverlauf','history')}${this.viewLink('sync','Synchronisierung','sync')}${this.view!=='rolls'?this.viewLink('rolls','Rollen','package-variant'):''}</div></details></div></header><div class="status" role="status">${e(this.message)}</div>${!['slots','sync','costs'].includes(this.view)?this.toolbar():''}${content}${paging}</article>`;
     const search=this.shadowRoot.querySelector('.search');if(search){search.oninput=ev=>{this.query=ev.target.value;s.page=1;this.render();};if(selection){search.focus({preventScroll:true});search.setSelectionRange(...selection);}}
     this.shadowRoot.querySelectorAll('[data-filter]').forEach(input=>{const change=()=>{s.filters[input.dataset.filter]=input.value;s.page=1;this.render();};input.onchange=change;if(['min','max','from','to'].includes(input.dataset.filter))input.oninput=change;});
     if(focusFilter){const input=this.shadowRoot.querySelector(`[data-filter="${focusFilter}"]`);input?.focus({preventScroll:true});if(filterSelection&&filterSelection[0]!=null)try{input.setSelectionRange(...filterSelection);}catch(_){}}
@@ -805,6 +1011,9 @@ class QuackInventoryCard extends HTMLElement {
   async handle(action,id) {
     const d=this.data, e=escapeHtml, requestKey=newRequestId(), key=()=>requestKey, revision=d.revision;
     try {
+      if(action==='ams-management'){await this.showAmsManagement();return;}
+      if(action==='roll-permissions'){await this.showRollPermissions();return;}
+      if(action==='rainbow-edit'||action==='rainbow-remove'){this.showRainbowEditor(id,action==='rainbow-remove');return;}
       if(action==='preheat'||action==='preheat-refresh'){await this.showPreheat(id);return;}
       if(['preheat-cancel','preheat-retry','preheat-skip','preheat-extend'].includes(action)){await this.editPreheat(id,action.slice(8));return;}
       if(action==='restart-review') {
@@ -812,10 +1021,42 @@ class QuackInventoryCard extends HTMLElement {
         const fresh=await this.api('inventory'),review=fresh.restart_reviews?.find(r=>r.job_uuid===id);
         if(!review)throw Error('Diese Neustartprüfung ist bereits erledigt.');
         const observed=review.observed||{},baseline=review.baseline||{};
-        const fields=`<p><b>Ursprünglicher Druck: ${e(review.name)}</b></p><p>Aktuelle Meldung: ${e(observed.name||'Noch keine frischen Daten')} · ${e(this.label(observed.state))}</p><p>Zuletzt gespeichert: ${baseline.progress_percent==null?'Fortschritt unbekannt':e(baseline.progress_percent)+' %'}</p><label>Entscheidung<select name="decision" required>${this.options([['','Entscheidung auswählen'],['resume_same','Laufender Druck ist derselbe – weiterverfolgen'],['completed','Gemeldeten Abschluss dieses Drucks bestätigen'],['failed','Gemeldeten Abbruch dieses Drucks bestätigen'],['different_job','Aktuellen Druck separat erfassen – ursprünglichen offen lassen'],['original_completed','Ursprünglicher Druck ist abgeschlossen – bestätigen'],['original_failed','Ursprünglicher Druck ist abgebrochen – gespeicherte Schätzung verwenden'],['keep_pending','Prüfung weiterhin offen lassen']],'')}</select></label><p>Die Bestätigung betrifft den ursprünglichen Druck und seine Rollen. Bei Abbruch wird nur dessen gespeicherter Fortschritt verwendet. Fehlende Mengen bleiben zur Verbrauchsprüfung offen. Ein anderer laufender Druck wird nicht gestoppt oder verändert.</p><label><input type="checkbox" name="confirmed" required> Ich habe den ursprünglichen Druck und das gewählte Ergebnis geprüft.</label>`;
+        const sameIdentity=observed.name===review.name&&!(baseline.printer_job_id&&observed.progress?.printer_job_id&&baseline.printer_job_id!==observed.progress.printer_job_id);
+        const choices=[['','Entscheidung auswählen'],['resume_same','Laufender Druck ist derselbe – weiterverfolgen'],['completed','Gemeldeten Abschluss dieses Drucks bestätigen'],['failed','Gemeldeten Abbruch dieses Drucks bestätigen'],['different_job','Aktuellen Druck separat erfassen – ursprünglichen offen lassen'],['original_completed','Ursprünglicher Druck ist abgeschlossen – bestätigen'],['original_failed','Ursprünglicher Druck ist abgebrochen – gespeicherte Schätzung verwenden'],['keep_pending','Prüfung weiterhin offen lassen']].filter(([action])=>!['resume_same','completed','failed'].includes(action)||sameIdentity&&
+          (action==='resume_same'?['prepare','running','pause'].includes(observed.state):observed.state===(action==='completed'?'finish':'failed')));
+        const fields=`<p><b>Ursprünglicher Druck: ${e(review.name)}</b></p><p>Aktuelle Meldung: ${e(observed.name||'Noch keine frischen Daten')} · ${e(this.label(observed.state))}</p><p>Zuletzt gespeichert: ${baseline.progress_percent==null?'Fortschritt unbekannt':e(baseline.progress_percent)+' %'}</p><label>Entscheidung<select name="decision" required>${this.options(choices,'')}</select></label><p>Die Bestätigung betrifft den ursprünglichen Druck und seine Rollen. Bei Abbruch wird nur dessen gespeicherter Fortschritt verwendet. Fehlende Mengen bleiben zur Verbrauchsprüfung offen. Ein anderer laufender Druck wird nicht gestoppt oder verändert.</p><label><input type="checkbox" name="confirmed" required> Ich habe den ursprünglichen Druck und das gewählte Ergebnis geprüft.</label>`;
+        // Heartbeats advance the global ledger while this dialog is open.
+        // Refresh on submit, but never carry a decision across changed identity.
+        const decisionState=snapshot=>{
+          const r=snapshot.restart_reviews?.find(r=>r.job_uuid===id),o=r?.observed||{},p=o.progress||{};
+          const job=snapshot.jobs?.find(j=>j.uuid===id);
+          return JSON.stringify([r?.name,r?.reason,r?.pending,r?.requires_confirmation,r?.blocks_observation,r?.session_boot_at,r?.baseline,
+            o.fresh,o.name,o.state,p.printer_job_id,p.total_layers,
+            job&&[job.name,job.state,job.allocations,job.settlement]]);
+        };
+        const reviewedState=decisionState(fresh);let pendingRequest;
         this.editor('Druck nach HA-Neustart prüfen',fields,form=>{
-          if(!form.has('confirmed')||!['resume_same','completed','failed','different_job','original_completed','original_failed','keep_pending'].includes(form.get('decision')))throw Error('Entscheidung auswählen und Prüfung bestätigen.');
-          return this.action('restart_confirmation',{job_uuid:id,action:form.get('decision'),confirmed:true,revision:fresh.revision,request_key:key()});
+          if(!form.has('confirmed')||!choices.some(([value])=>value&&value===form.get('decision')))throw Error('Entscheidung auswählen und Prüfung bestätigen.');
+          return (async()=>{
+            const action=form.get('decision');
+            if(pendingRequest&&pendingRequest.action!==action)throw Error('Die vorherige Bestätigung ist noch unklar. Zuerst dieselbe Entscheidung erneut prüfen.');
+            for(let attempt=0;attempt<3;attempt++){
+              if(!pendingRequest){
+                const latest=await this.api('inventory');
+                if(!latest.can_edit)throw Error('Bestand ist schreibgeschützt');
+                if(decisionState(latest)!==reviewedState)throw Error('Druckstatus hat sich geändert. Dialog schließen und erneut prüfen.');
+                pendingRequest={job_uuid:id,action,confirmed:true,revision:latest.revision,request_key:key()};
+              }
+              try{return await this.action('restart_confirmation',pendingRequest);}
+              catch(err){
+                // Only an explicit pre-commit revision rejection is safe to retry
+                // with a new payload. Unknown outcomes retain the receipt key.
+                if(this.error(err)!=='HA changed; reload before restart confirmation')throw err;
+                pendingRequest=null;
+              }
+            }
+            throw Error('HA wird gerade aktualisiert. Bitte die Bestätigung erneut speichern.');
+          })();
         },{submitLabel:'Prüfung bestätigen'});return;
       }
       if(action==='mark-paid') {
@@ -937,6 +1178,16 @@ class QuackInventoryCard extends HTMLElement {
           return this.action('discard_provider',{job_uuid:id,revision:fresh.revision,request_key:key(),confirmed:true});
         },{submitLabel:'Als nicht gestartet bestätigen'});return;
       }
+      if (action==='edit-print-status') {
+        if(!d.can_edit||this.online===false)throw Error('Bestand ist schreibgeschützt');
+        const job=d.jobs.find(j=>j.uuid===id);
+        if(!job)throw Error('Unbekannter Druck');
+        const states=['reserved','printing','paused','needs_review','completed','failed','discarded'];
+        const fields=`<p><b>${e(job.name)}</b></p><label>Status<select name="outcome">${this.options(states.map(state=>[state,this.label(state)]),job.state)}</select></label><p>Diese Korrektur ändert nur den erfassten Status. Sie sendet keinen Druckerbefehl. Verbrauch, Bestände und bestehende Reservierungen bleiben erhalten; unbekannter Verbrauch bleibt offen und wird nicht als 0 g gebucht.</p>`;
+        this.editor('Druckstatus ändern',fields,form=>this.action('edit_print_status',{
+          job_uuid:id,revision,request_key:key(),confirmed:true,outcome:form.get('outcome')
+        }));return;
+      }
       if (action==='reconcile-provider' || action==='set-print-status') {
         const manual=action==='set-print-status';
         if (manual && (!d.can_edit || this.online===false)) throw Error('Bestand ist schreibgeschützt');
@@ -1022,27 +1273,67 @@ class QuackInventoryCard extends HTMLElement {
         await this.action('assign',{slot:id,spool_uuid:null,revision:d.slots.find(s=>s.id===id).revision});this.render();return;
       }
       if (['archive','restore'].includes(action)) {
-        this.editor(action==='archive'?'Rolle archivieren':'Rolle wiederherstellen',`<p>${e(rollDisplayName(this.roll(id)))} · ${e(id)}</p><p>Verlauf und UUID bleiben erhalten.</p>`,()=>this.action(action,{spool_uuid:id,revision,request_key:key()}));return;
+        if (!this.canChangeRoll('archive')) throw Error('Bestand ist schreibgeschützt');
+        const assigned=action==='archive' && d.slots.some(slot=>slot.spool_uuid===id);
+        this.editor(action==='archive'?'Rolle archivieren':'Rolle wiederherstellen',`<p>${e(rollDisplayName(this.roll(id)))} · ${e(id)}</p>${assigned?'<p>Die Rolle wird dabei aus dem Druckerslot ausgebucht.</p>':''}`,()=>this.action(action,{spool_uuid:id,revision,request_key:key()}));return;
       }
       if (action==='weigh') {
+        if (!this.canChangeRoll('weigh')) throw Error('Bestand ist schreibgeschützt');
         this.editor('Gewogenen Restbestand erfassen',this.field('grams','Restliches Filament (g), ohne Leerrollengewicht',this.roll(id).remaining_mg/1000,'text',true),f=>this.action('weigh',{spool_uuid:id,remaining_mg:gramsToMg(f.get('grams')),revision,request_key:key()}));return;
       }
       if (action==='new-roll'||action==='edit-roll') {
+        if (action==='new-roll' ? !this.canCreateRoll() : !this.canChangeRoll('edit'))
+          throw Error('Bestand ist schreibgeschützt');
+        const editing=action==='edit-roll';
+        const canSetRainbow=d.can_edit===true;
+        const canSetNominal=!editing || this.canChangeRoll('weigh');
+        if (editing ? !this.roll(id) : !!id) throw Error('Ungültige Rolle');
         const r=this.roll(id)||{material_type:'PLA',color:'#FFFFFF',nominal_mg:1000000,remaining_mg:1000000,diameter_mm:1.75,density_g_cm3:1.24,material_price_per_kg_micros:20000000};
         let fields=`<small>UUID: ${e(id||'Wird beim Speichern automatisch erstellt')}</small>`;
         for (const [n,l] of [['product','Produkt'],['manufacturer','Hersteller'],['material_type','Materialtyp'],['material_preset','Quack-Materialprofil (optional; leer verwendet Standard)']]) fields+=this.field(n,l,n==='product'?rollProductName(r):r[n]||'','text',n!=='material_preset');
         fields+='<p class="note">Produkt: Farbe, Serie oder Variante – zum Beispiel Ocean Blue, Matte oder Basic. Anzeige: Hersteller Material Produkt. Bei bisherigen Gesamtnamen wird nur der Zusatz vorgeschlagen; ohne Zusatz die ungefähre Farbfamilie. Speichern übernimmt deine Eingabe.</p>';
         fields+=`<datalist id="profiles">${(d.profile_catalog||[]).map(p=>`<option value="${e(p)}"></option>`).join('')}</datalist>`;
-        fields+=this.field('color','sRGB-Farbe',r.color,'color')+'<button type="button" data-color-photo class="roll-action" title="Farbe aus Kamera / Foto übernehmen" aria-label="Farbe aus Kamera / Foto übernehmen"><ha-icon icon="mdi:camera-iris" aria-hidden="true"></ha-icon></button>'+this.field('nominal','Nennfüllmenge (g)',r.nominal_mg/1000);
+        if (canSetRainbow) fields+=this.rainbowFields(r.rainbow_preview,true);
+        fields+=this.field('color',canSetRainbow?'sRGB-Standardfarbe':'sRGB-Farbe',r.color,'color')+'<button type="button" data-color-photo class="roll-action" title="Farbe aus Kamera / Foto übernehmen" aria-label="Farbe aus Kamera / Foto übernehmen"><ha-icon icon="mdi:camera-iris" aria-hidden="true"></ha-icon></button>';
+        if (canSetNominal) fields+=this.field('nominal','Nennfüllmenge (g)',r.nominal_mg/1000);
         if (!id) fields+=this.field('remaining','Anfänglicher Restbestand (g)',r.remaining_mg/1000);
         fields+=this.field('diameter_mm','Durchmesser (mm)',r.diameter_mm,'number')+this.field('density_g_cm3','Dichte (g/cm³)',r.density_g_cm3,'number')+this.field('price','Materialpreis (EUR/kg)',(r.material_price_per_kg_micros||0)/1e6,'number');
+        const rollFields=[
+          ...['product','manufacturer','material_type','material_preset','color'].map(name=>[name,name,String]),
+          ['diameter_mm','diameter_mm',Number], ['density_g_cm3','density_g_cm3',Number],
+          ['price','material_price_per_kg_micros',value=>Math.round(Number(value)*1e6)],
+        ];
+        if (canSetNominal) rollFields.push(['nominal','nominal_mg',gramsToMg]);
+        if (!id) rollFields.push(['remaining','remaining_mg',gramsToMg]);
+        let readPreview, initialFields, attempt;
+        const current=r.rainbow_preview;
+        const initialPreview=current?{colors:current.colors,spacing:current.spacing,grams:current.grams}:null;
         this.editor(id?'Rolle bearbeiten':'Neue Rolle',fields,f=>{
-          const data={revision,request_key:key()}; for(const n of ['product','manufacturer','material_type','material_preset','color']) data[n]=String(f.get(n));
-          data.nominal_mg=gramsToMg(f.get('nominal')); data.diameter_mm=Number(f.get('diameter_mm'));data.density_g_cm3=Number(f.get('density_g_cm3'));data.material_price_per_kg_micros=Math.round(Number(f.get('price'))*1e6);
-          if (id) data.spool_uuid=id;else data.remaining_mg=gramsToMg(f.get('remaining'));
-          return this.action(id?'edit':'create',data);
+          const preview=readPreview?.(f) ?? null;
+          const previewChanged=canSetRainbow && JSON.stringify(preview)!==JSON.stringify(initialPreview);
+          const data={};
+          for (const [field,name,convert] of rollFields) {
+            const value=f.get(field);
+            if (!initialFields || !previewChanged || value!==initialFields.get(field)) data[name]=convert(value);
+          }
+          let command=editing?'edit':'create';
+          if (editing) data.spool_uuid=id;
+          if (previewChanged) {
+            if (editing && Object.keys(data).length===1) command='rainbow_preview';
+            data.rainbow_preview=preview;
+          }
+          const fingerprint=JSON.stringify([command,data]);
+          if (attempt?.fingerprint!==fingerprint) {
+            attempt={fingerprint,key:attempt?newRequestId():key()};
+          }
+          if (this.busy) throw Error('Speichern derzeit nicht möglich');
+          return this.action(command,{...data,revision,request_key:attempt.key});
         });this.shadowRoot.querySelector('[name=material_preset]').setAttribute('list','profiles');
         const overlay=this.shadowRoot.querySelector('.editor');
+        if (canSetRainbow) {
+          readPreview=this.mountRainbowFields(overlay,r);
+          if (editing) initialFields=new FormData(overlay.querySelector('form'));
+        }
         overlay.querySelector('[data-color-photo]').onclick=()=>this.openColorPicker(overlay).catch(error=>{overlay.querySelector('.form-error').textContent=this.error(error);});return;
       }
       if (/customer|order/.test(action)) {this.recordEditor(action,id);return;}

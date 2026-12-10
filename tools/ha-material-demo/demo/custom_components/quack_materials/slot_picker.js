@@ -34,7 +34,19 @@ function rollDisplayName(roll) {
 
     [r.manufacturer,r.product,r.material_type,r.color,r.uuid].join(' ').toLowerCase().includes(query.trim().toLowerCase()));
 
-  const visibleSlots = (configured,data) => data ? configured.filter(slot=>data.slots.some(s=>s.id===slot)) : configured;
+  const slotIdPattern = /^(?:[A-Z][1-9]\d*|HT[1-9]\d*|EXT)$/;
+  const originalSlot = /^(?:A[1-4]|HT1|EXT)$/;
+
+  function visibleSlots(configured,data,includeAdditionalAms=false) {
+    if (!data) return configured ?? [];
+    const available=data.slots.map(slot=>slot.id);
+    if (!configured) return available;
+    const visible=configured.filter(slot=>available.includes(slot));
+    if (includeAdditionalAms) {
+      visible.push(...available.filter(slot=>!originalSlot.test(slot)&&!visible.includes(slot)));
+    }
+    return visible;
+  }
 
   function reason(roll,slot,slots,profiles={PLA:{},PETG:{},TPU:{allowed_slots:['EXT']}}) {
 
@@ -102,9 +114,12 @@ function rollDisplayName(roll) {
         const data=await this.hass.callApi('GET','quack_materials/inventory');
         const hadData=!!this.data;
         const previous=this.data?.printer_assignment?.pending?.request_key;
+        const previousSlots=this.data?.slots ?? [];
+        const slotsChanged=previousSlots.length!==data.slots.length||data.slots.some((slot,index)=>slot.id!==previousSlots[index].id);
         this.data=data;
+        if (slotsChanged && !this.fixedSlot && this.slot && !data.slots.some(slot=>slot.id===this.slot)) this.slot='';
         if(!hadData)this.error='';
-        if(!hadData||previous!==data.printer_assignment?.pending?.request_key)this.render();
+        if(!hadData||slotsChanged||previous!==data.printer_assignment?.pending?.request_key)this.render();
         else this.drawResults();
       }catch(error){this.error=this.describe(error);}
       finally{this.refreshing=false;}
@@ -290,7 +305,12 @@ function rollDisplayName(roll) {
 
     constructor(){super();this.attachShadow({mode:'open'});}
 
-    setConfig(config){this.config=config;if(!Array.isArray(config.slots)||config.slots.some(s=>!['A1','A2','A3','A4','HT1','EXT'].includes(s)))throw Error('Configure inventory slots');}
+    setConfig(config){
+      if (config.slots!==undefined&&(!Array.isArray(config.slots)||config.slots.some(slot=>typeof slot!=='string'||!slotIdPattern.test(slot)))) {
+        throw Error('Configure valid inventory slot IDs');
+      }
+      this.config=config;
+    }
 
     set hass(value){this._hass=value;if(!this.data&&!this.loading)this.refresh();else if(this.data)this.render();}
 
@@ -305,12 +325,16 @@ function rollDisplayName(roll) {
     render(){
 
       const d=this.data,settings=d?.printer_assignment;
-      const slotIds=visibleSlots(this.config.slots,d);
-      if(!slotIds.length){this.shadowRoot.innerHTML='<p>No enabled inventory slots in this card.</p>';return;}
+      const slotIds=visibleSlots(this.config.slots,d,this.config.include_additional_ams===true);
+      if(!slotIds.length){
+        const message=this.error||(d?'Keine aktiven Material-Slots vorhanden.':'Material-Slots werden geladen …');
+        this.shadowRoot.innerHTML=`<p role="status">${escape(message)}</p>`;
+        return;
+      }
 
       const loaded=loadedSlot(settings,this._hass?.states||{},this._hass?.states?.[this.config.extruder_entity]?.state);
 
-      this.shadowRoot.innerHTML=`<style>${css}.slots{display:grid;grid-template-columns:repeat(${slotIds.length},minmax(0,1fr));gap:12px}.slot{background:transparent;border:0;display:flex;align-items:center;flex-direction:column;gap:18px;padding:14px 4px;min-width:0}.ring{height:62px;width:62px;border:7px solid #344550;border-radius:50%;display:grid;place-items:center;box-shadow:0 0 0 3px transparent}.ring:after{content:'';width:27px;height:27px;border-radius:50%;background:#111c23}.loaded .ring{box-shadow:0 0 0 3px #70d6f2}.label{font-size:12px;min-height:44px;overflow-wrap:anywhere}.badge{color:#70d6f2;font-size:12px}@media(max-width:600px){.slots{grid-template-columns:repeat(${Math.min(2,slotIds.length)},minmax(0,1fr))}}</style><div class="slots">${slotIds.map(slot=>{
+      this.shadowRoot.innerHTML=`<style>${css}.slots{display:grid;grid-template-columns:repeat(${Math.min(4,slotIds.length)},minmax(0,1fr));gap:12px}.slot{background:transparent;border:0;display:flex;align-items:center;flex-direction:column;gap:18px;padding:14px 4px;min-width:0}.ring{height:62px;width:62px;border:7px solid #344550;border-radius:50%;display:grid;place-items:center;box-shadow:0 0 0 3px transparent}.ring:after{content:'';width:27px;height:27px;border-radius:50%;background:#111c23}.loaded .ring{box-shadow:0 0 0 3px #70d6f2}.label{font-size:12px;min-height:44px;overflow-wrap:anywhere}.badge{color:#70d6f2;font-size:12px}@media(max-width:600px){.slots{grid-template-columns:repeat(${Math.min(2,slotIds.length)},minmax(0,1fr))}}</style><div class="slots">${slotIds.map(slot=>{
 
         const roll=d?.spools.find(r=>r.uuid===d.slots.find(s=>s.id===slot)?.spool_uuid);
 

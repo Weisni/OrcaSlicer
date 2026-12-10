@@ -9,7 +9,8 @@ from contextlib import contextmanager, nullcontext
 from datetime import datetime, timezone
 from pathlib import Path
 
-from .topology import SLOTS, enabled_slots, validate_deactivation
+from .topology import (ADDITIONAL_AMS, SLOTS, combined_slots, enabled_slots,
+                       managed_ams, validate_ams_record, validate_deactivation)
 
 
 class Conflict(ValueError):
@@ -37,7 +38,7 @@ from .consumption import Consumption
 class Store(Lifecycle, NativeBridge, Pilot, ExplicitSync, Provider, Consumption):
     def __init__(self, path, seed_demo=True, settings=None):
         self.settings = settings or {}
-        self.active_slots = enabled_slots(self.settings)
+        self.base_slots = enabled_slots(self.settings)
         # Only native read pages use this cache; write transactions always project
         # their own snapshot so staged changes cannot observe a cached old graph.
         self._native_page_lock = RLock()
@@ -83,7 +84,7 @@ class Store(Lifecycle, NativeBridge, Pilot, ExplicitSync, Provider, Consumption)
             backfill_profile_contents(db)
             for slot in SLOTS:
                 db.execute('INSERT OR IGNORE INTO slots VALUES (?, NULL, 0)', (slot,))
-            validate_deactivation(db, self.active_slots)
+            validate_deactivation(db, self.active_slots_for(db))
             if seed_demo and not db.execute('SELECT 1 FROM spools').fetchone():
                 for index, (material, color) in enumerate((('PLA', '#367AF5'), ('PETG', '#FFFFFF'), ('PLA', '#367AF5'))):
                     ident = str(uuid.uuid5(uuid.NAMESPACE_URL, f'quack-ha-demo/spool/{index}'))
@@ -93,6 +94,52 @@ class Store(Lifecycle, NativeBridge, Pilot, ExplicitSync, Provider, Consumption)
                                 material_preset=f'Generic {material} @BBL P2S', preset_revision='installed-local',
                                 bambu_material=f'Bambu {material}', weight_quality='estimated', demo=True)
                     db.execute('INSERT INTO spools VALUES (?, ?, ?)', (ident, json.dumps(data), 800000))
+
+    @property
+    def active_slots(self):
+        with self.connection() as db:
+            return self.active_slots_for(db)
+
+    def active_slots_for(self, db):
+        return combined_slots(self.base_slots, managed_ams(db))
+
+    def ams_configuration(self):
+        with self.connection() as db:
+            db.execute('BEGIN')
+            return self._revision(db), managed_ams(db)
+
+    def set_managed_ams(self, index, record, revision):
+        validate_ams_record(index, record)
+        if type(revision) is not int or revision < 0:
+            raise ValueError('Ungültige Bestandsrevision.')
+        with self.connection() as db:
+            db.execute('BEGIN IMMEDIATE')
+            if self._revision(db) != revision:
+                raise Conflict('Der Bestand wurde zwischenzeitlich geändert. Bitte erneut prüfen.')
+            units = managed_ams(db)
+            previous = units.get(index)
+            if record == previous:
+                return units
+            if record and previous:
+                raise Conflict('Deaktiviere die alte AMS-Zuordnung, bevor du ein anderes Gerät zuordnest.')
+            if record:
+                all_records = [*units.values(), record]
+                entities = [entity for unit in all_records for entity in unit['slots'].values()]
+                if (len(set(entities)) != len(entities)
+                        or any(record['device_id'] == unit['device_id'] for unit in units.values())):
+                    raise ValueError('Ein AMS-Gerät und seine Sensoren dürfen nur einmal zugeordnet sein.')
+                units[index] = record
+            else:
+                units.pop(index)
+                try:
+                    validate_deactivation(db, combined_slots(self.base_slots, units))
+                except ValueError as error:
+                    raise Conflict('Löse zuerst Rollenbindungen, Reservierungen und offene Zuordnungen dieses AMS.') from error
+            for slot in ADDITIONAL_AMS[index]:
+                db.execute('INSERT OR IGNORE INTO slots VALUES (?, NULL, 0)', (slot,))
+                db.execute('UPDATE slots SET revision=revision+1 WHERE id=?', (slot,))
+            self.event(db, 'ams_topology', units)
+            return units
 
     @contextmanager
     def connection(self):
@@ -112,12 +159,17 @@ class Store(Lifecycle, NativeBridge, Pilot, ExplicitSync, Provider, Consumption)
         db.execute('INSERT INTO events(kind,data,created_at) VALUES (?,?,?)', (kind, json.dumps(data), now()))
 
     def snapshot(self, db=None, *, provider=False):
+        from .rainbow import projected_preview
         with self.connection() if db is None else nullcontext(db) as db:
             if not db.in_transaction:
                 db.execute('BEGIN')
             job_query = ('SELECT allocations,settlement FROM jobs WHERE settlement IS NULL' if provider
                          else 'SELECT * FROM jobs ORDER BY created_at DESC')
             jobs = [dict(row) for row in db.execute(job_query)]
+            edited_states = {} if provider else {
+                data['uuid']: data['state'] for event in db.execute(
+                    "SELECT data FROM events WHERE kind='print_status_edited' ORDER BY id")
+                for data in (json.loads(event['data']),)}
             reserved = {}
             for job in jobs:
                 if not provider:
@@ -141,17 +193,19 @@ class Store(Lifecycle, NativeBridge, Pilot, ExplicitSync, Provider, Consumption)
             spools = []
             for row in db.execute('SELECT * FROM spools ORDER BY rowid'):
                 data = json.loads(row['data'])
+                data['rainbow_preview'] = projected_preview(data.get('rainbow_preview'))
                 data.update(remaining_mg=row['remaining_mg'], reserved_mg=reserved.get(row['uuid'], 0))
                 data['available_mg'] = data['remaining_mg'] - data['reserved_mg']
                 spools.append(data)
-            slots = [dict(db.execute('SELECT * FROM slots WHERE id=?', (slot,)).fetchone()) for slot in self.active_slots]
+            active_slots = self.active_slots_for(db)
+            slots = [dict(db.execute('SELECT * FROM slots WHERE id=?', (slot,)).fetchone()) for slot in active_slots]
             from .profiles import attach_profiles
             attach_profiles(db,spools)
             revision=self._revision(db)
             result = dict(schema_version=1, demo_mode=True, printer_id='duck-poop-demo', revision=revision,
                         integration_domain='quack_materials',integration_mode=self.settings.get('mode','demo'),
                         provider_api_version=1,provider_printer_id=self.settings.get('provider_printer_id'),
-                        manual_external_mapping=bool(self.settings.get('provider_printer_id')) and 'EXT' in self.active_slots,
+                        manual_external_mapping=bool(self.settings.get('provider_printer_id')) and 'EXT' in active_slots,
                         job_preheat_enabled=getattr(self,'preheat',None) is not None,
                         stockless_print_enabled=bool(self.settings.get('provider_printer_id')),
                         manual_preheat_enabled=getattr(self,'preheat_guard',None) is not None and self.settings.get('manual_preheat_enabled',False) is True,
@@ -160,6 +214,13 @@ class Store(Lifecycle, NativeBridge, Pilot, ExplicitSync, Provider, Consumption)
                 from .read_api import provider_view
                 return provider_view(result)
             native=self.project_native(db,spools,jobs,revision)
+            # Display corrections must not change the native stock lifecycle:
+            # open allocations stay reserved until their consumption is settled.
+            for job in jobs:
+                if job['uuid'] in edited_states:
+                    job['inventory_state']=job['state']
+                    job['state']=edited_states[job['uuid']]
+                    job['status_manually_set']=True
             result.update(jobs=jobs, native_bundle=native, orders=native['tables']['customer_orders'] if native else [])
             return result
 
@@ -185,7 +246,10 @@ class Store(Lifecycle, NativeBridge, Pilot, ExplicitSync, Provider, Consumption)
     def observe_printer(self, state, name, provider='duck-poop', telemetry=None, **report):
         """Log printer attempts; settle estimates only for an exactly correlated dispatch."""
         recovery=getattr(self,'restart_recovery',None)
-        if recovery is not None and provider==recovery.provider and not recovery.ingest(state,name,telemetry,**report):return
+        if recovery is not None and provider==recovery.provider and not recovery.ingest(state,name,telemetry,**report):
+            from .print_again import recover_repeat_plan
+            if not recover_repeat_plan(self, recovery, state, name, telemetry, report):return
+            if not recovery.ingest(state,name,telemetry,**report):return
         state = str(state).lower()
         name = str(name)[:256] or 'Observed printer job'
         if state not in ('prepare', 'running', 'pause', 'finish', 'failed', 'idle'):
@@ -219,6 +283,9 @@ class Store(Lifecycle, NativeBridge, Pilot, ExplicitSync, Provider, Consumption)
                                          (job_state, now(), job_uuid, job_state)).rowcount
                     if changed:
                         self.event(db, 'observed_state', dict(uuid=job_uuid, provider=provider, state=job_state))
+            if provider == 'duck-poop' and job_uuid is not None and state in ('running', 'pause') and not pending:
+                from .print_again import adopt_repeat
+                adopt_repeat(self, db, job_uuid, name, telemetry, report)
             if job_uuid is not None and state in ('running','pause','failed'):
                 intent=db.execute('SELECT print_name FROM provider_dispatch WHERE job_uuid=?',(job_uuid,)).fetchone()
                 if intent and intent['print_name']==name:
@@ -240,7 +307,7 @@ class Store(Lifecycle, NativeBridge, Pilot, ExplicitSync, Provider, Consumption)
             return self.assign_in_transaction(db, slot, spool_uuid, revision)
 
     def assign_in_transaction(self, db, slot, spool_uuid, revision, validate_only=False):
-        if slot not in self.active_slots or type(revision) is not int:
+        if slot not in self.active_slots_for(db) or type(revision) is not int:
             raise ValueError('Invalid slot or revision')
         with nullcontext(db):
             current = db.execute('SELECT * FROM slots WHERE id=?', (slot,)).fetchone()
@@ -293,7 +360,7 @@ class Store(Lifecycle, NativeBridge, Pilot, ExplicitSync, Provider, Consumption)
             seen = set()
             for allocation in allocations:
                 slot = allocation['slot']
-                if slot not in self.active_slots:raise ValueError('Printer slot is disabled')
+                if slot not in self.active_slots_for(db):raise ValueError('Printer slot is disabled')
                 amount = weight(allocation['weight_mg'])
                 if slot in seen:
                     raise ValueError('Duplicate slot allocation')
@@ -386,6 +453,7 @@ class Store(Lifecycle, NativeBridge, Pilot, ExplicitSync, Provider, Consumption)
         if action == 'reconcile_observed': return self.reconcile_observed(data)
         if action == 'reconcile_provider': return self.reconcile_provider(data)
         if action == 'set_print_status': return self.set_print_status(data)
+        if action == 'edit_print_status': return self.edit_print_status(data)
         if action == 'discard_provider':
             from .dispatch_review import discard_provider
             return discard_provider(self,data)
@@ -399,7 +467,7 @@ class Store(Lifecycle, NativeBridge, Pilot, ExplicitSync, Provider, Consumption)
             target=data.get('target','web');payload=self.label_payload(spool['uuid'],target)
             svg=io.BytesIO(); qrcode.make(payload,image_factory=qrcode.image.svg.SvgPathImage).save(svg)
             return dict(uuid=spool['uuid'],payload=payload,target=target,native_payload='quackslicer://spool/'+spool['uuid'],svg=svg.getvalue().decode(),status=spool.get('status','active'))
-        if action in ('create','archive','restore','weigh','edit'):
+        if action in ('create','archive','restore','weigh','edit','rainbow_preview'):
             return self.lifecycle(action,data)
         if action == 'native_sync': return self.sync_native(data)
         if action == 'native_apply': return self.apply_native(data)

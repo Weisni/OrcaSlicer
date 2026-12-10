@@ -448,6 +448,35 @@ class Provider:
         """Explicit quantities settle only an observed terminal provider attempt."""
         return self._settle_provider(request)
 
+    def edit_print_status(self,request):
+        """Correct the recorded state without settling stock or controlling a device."""
+        from .store import Conflict
+        if not isinstance(request,dict) or set(request)!={'request_key','revision','confirmed','job_uuid','outcome'}:
+            raise ValueError('Invalid print status request')
+        key=text(request['request_key'],128);ident=identity(request['job_uuid'])
+        outcome=request['outcome']
+        if (request['confirmed'] is not True or type(request['revision']) is not int or request['revision']<0
+                or outcome not in ('reserved','printing','paused','needs_review','completed','failed','discarded')):
+            raise ValueError('An explicit status and current revision are required')
+        fingerprint=canonical_request('edit_print_status',request)
+        with self.connection() as db:
+            db.execute('BEGIN IMMEDIATE')
+            prior=db.execute('SELECT * FROM receipts WHERE request_key=?',(key,)).fetchone()
+            if prior:
+                if not matches(prior['payload'],fingerprint):raise Conflict('Status request key reused')
+                return json.loads(prior['result'])
+            if request['revision']!=self._revision(db):raise Conflict('HA changed; reload before editing status')
+            job=db.execute('SELECT state FROM jobs WHERE uuid=?',(ident,)).fetchone()
+            if not job:raise ValueError('Unknown print job')
+            previous=db.execute("SELECT data FROM events WHERE kind='print_status_edited' AND json_extract(data,'$.uuid')=? ORDER BY id DESC LIMIT 1",(ident,)).fetchone()
+            old=json.loads(previous['data'])['state'] if previous else job['state']
+            # Retain the physical observer link and all settlement data. Subsequent
+            # telemetry still tracks this attempt; snapshots retain the explicit edit.
+            self.event(db,'print_status_edited',dict(uuid=ident,previous_state=old,state=outcome))
+            result=dict(uuid=ident,state=outcome)
+            db.execute('INSERT INTO receipts VALUES (?,?,?)',(key,digest(fingerprint),json.dumps(result)))
+            return result
+
     def set_print_status(self,request):
         """Explicitly close a stuck attempt without sending a printer command."""
         return self._settle_provider(request,manual=True)

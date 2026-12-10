@@ -90,9 +90,10 @@ def _delta(current, previous):
 
 
 def sync(store, query):
-    from .read_api import _integer, provider_view
-    if set(query) - {'generation', 'revision'}:
+    from .read_api import _integer, expanded_slot_topology, project_client_slots, provider_view
+    if set(query) - {'generation', 'revision', 'slot_topology'}:
         raise ValueError('Invalid synchronization query')
+    expanded = expanded_slot_topology(query)
     generation = query.get('generation')
     revision = _integer(query, 'revision')
     if generation is not None and (not isinstance(generation, str) or not 1 <= len(generation) <= 128 or revision is None):
@@ -108,15 +109,17 @@ def sync(store, query):
         _trim_history(store)
         # No graph scan or projection occurs here. Both revision reads and the
         # changed snapshot below observe the same SQLite read transaction.
-        prior = store._sync_history.get(revision) if generation == store._sync_generation else None
-        unchanged = generation == store._sync_generation and revision == current
-        result = dict(sync_version=1, generation=store._sync_generation,
+        view_generation = store._sync_generation + (':ams' if expanded else '')
+        prior = store._sync_history.get(revision) if generation == view_generation else None
+        unchanged = generation == view_generation and revision == current
+        result = dict(sync_version=1, generation=view_generation,
                       revision=current, unchanged=unchanged, reset=not unchanged and prior is None)
         if unchanged:return result
         snapshot = store.snapshot(db)
         bundle = snapshot['native_bundle'] or dict(schema_version=8, tables={table: [] for table in TABLES})
         indexed = _index(bundle)
         result['snapshot'] = provider_view(snapshot)
+        project_client_slots(result['snapshot'], expanded)
         result['snapshot']['profiles'] = published_profiles(db)
         # Match the client's independently persisted provider cache budget so
         # a successful graph import always has persistable material metadata.

@@ -1,6 +1,10 @@
 #pragma once
 
 #include "HaInventoryDemo.hpp"
+#include "I18N.hpp"
+#include "libslic3r/HaEarlyReservationCancel.hpp"
+#include <exception>
+#include <optional>
 #include "GUI.hpp"
 #include <wx/filefn.h>
 #include <mutex>
@@ -38,15 +42,30 @@ inline Json read_journal(const std::string &path)
     return value;
 }
 
-inline void save_journal(const std::string &path, const std::string &url, const std::string &action, const Json &payload)
+inline void write_inventory_journal(const std::string &path, const Json &record, bool replace)
 {
     const auto temporary = path + ".tmp";
     std::ofstream file(temporary, std::ios::binary | std::ios::trunc);
-    file << Json{{"endpoint", url}, {"action", action}, {"payload", payload}}.dump();
+    file << record.dump();
     file.close();
-    if (!file || !wxRenameFile(from_u8(temporary), from_u8(path), false))
-        throw std::runtime_error("Cannot persist the HA operation; no changes were sent");
+    if (!file || !wxRenameFile(from_u8(temporary), from_u8(path), replace))
+        throw std::runtime_error("Cannot persist the HA inventory operation");
 }
+
+struct EarlyReservation {
+    std::string launch_key;
+    bool journaled = false;
+};
+inline EarlyReservation*& early_reservation()
+{
+    static thread_local EarlyReservation* value = nullptr;
+    return value;
+}
+
+class ReservationStopped : public std::runtime_error {
+public:
+    using std::runtime_error::runtime_error;
+};
 
 inline void save_job_queue(const std::string &url, const Json &requests)
 {
@@ -125,6 +144,10 @@ inline Json recover_pending_locked(const std::string &url, const Json &server_sn
         Json pending; { std::ifstream file(path); file >> pending; }
         if (pending.at("endpoint") != url)
             throw std::runtime_error("Reconnect the HA source owning the pending inventory operation");
+        // An early reservation with durable compensation already reconciled
+        // its original receipt. Do not retry the original after cancellation.
+        if (kind == "inventory" && pending.contains("early_cancel") && pending.contains("compensation"))
+            continue;
         const auto requests = pending.contains("requests") ? pending.at("requests") : Json::array({pending.at("payload")});
         for (const auto &request : requests)
             try {
@@ -226,12 +249,21 @@ inline void attach()
         if (!shared.snapshot.value("capabilities", Json::object()).value("provider_delta", false))
             throw std::runtime_error("Update the HA integration to support transactional row changes");
         const Json payload = {{"request_key", key()}, {"revision", shared.snapshot.at("revision")}, {"changes", changes}};
-        save_journal(path, url, "provider_delta", payload);
+        auto *early = early_reservation();
+        Json record = {{"endpoint",url},{"action","provider_delta"},{"payload",payload}};
+        if (early)
+            record["early_cancel"] = HaEarlyReservationCancel::tracked_job(payload,early->launch_key);
+        write_inventory_journal(path,record,false);
+        if (early) early->journaled = true;
         try {
             send(url, "provider_delta", payload);
             shared.local_baseline = after;
         } catch (const HaInventoryRequestError &error) {
-            if (error.status == 400 || error.status == 409) wxRemoveFile(from_u8(path));
+            // This is the first live attempt for this journal. A definitive
+            // rejection was not committed; never replay a denied new reserve.
+            if (error.status == 400 || error.status == 409 || (early && (error.status == 401 || error.status == 403))) {
+                if (wxRemoveFile(from_u8(path)) && early) early->journaled = false;
+            }
             throw;
         }
     }); // Keep the receipt until a complete authoritative refresh is imported.
@@ -308,6 +340,54 @@ inline Json refresh(const Json &supplied, bool allow_network = true)
     if(fetch_after_recovery) {
         snapshot = fetch_refresh(url,ha_inventory_token(url));
         validate_ha_inventory_snapshot(snapshot);
+        const auto pending = recovered.find(journal("inventory"));
+        if (pending != recovered.end() && pending->second.contains("early_cancel")) {
+            auto &record = pending->second;
+            const auto &original = record.at("early_cancel");
+            const auto reserve_key = record.at("payload").at("request_key").get<std::string>();
+            const auto necessary = HaEarlyReservationCancel::discard_delta(snapshot,original,reserve_key);
+            if (!necessary.is_null()) {
+                {
+                    std::lock_guard<std::mutex> lock(state().mutex);
+                    if (!record.contains("compensation")) {
+                        // Retain the exact CAS body before sending: the inverse
+                        // response can also be lost or cancelled.
+                        record["compensation"] = necessary;
+                        write_inventory_journal(pending->first,record,true);
+                    }
+                }
+                bool verify_after_write = true;
+                try {
+                    std::lock_guard<std::mutex> lock(state().mutex);
+                    send(url,"provider_delta",record.at("compensation"));
+                } catch (const HaInventoryRequestError &error) {
+                    // HA checks the exact receipt before comparing the row.
+                    // Only this explicit rejection proves this body did not
+                    // apply; neither an unknown 409 nor a timeout may rekey it.
+                    if (!HaEarlyReservationCancel::definitive_row_conflict(error.status,error.server_error)) throw;
+                    snapshot = fetch_refresh(url,ha_inventory_token(url));
+                    validate_ha_inventory_snapshot(snapshot);
+                    auto retry = HaEarlyReservationCancel::refreshed_discard_delta(
+                        snapshot,original,reserve_key,record.at("compensation"));
+                    if (retry.is_null()) {
+                        verify_after_write = false;
+                    } else {
+                        std::lock_guard<std::mutex> lock(state().mutex);
+                        record["compensation"] = std::move(retry);
+                        write_inventory_journal(pending->first,record,true);
+                        // Only one immediate retry; another definitive conflict
+                        // can be handled on the next refresh without looping here.
+                        send(url,"provider_delta",record.at("compensation"));
+                    }
+                }
+                if (verify_after_write) {
+                    snapshot = fetch_refresh(url,ha_inventory_token(url));
+                    validate_ha_inventory_snapshot(snapshot);
+                }
+                if (!HaEarlyReservationCancel::discard_delta(snapshot,original,reserve_key).is_null())
+                    throw std::runtime_error("Home Assistant did not release this cancelled print reservation");
+            }
+        }
         if(!job_result.is_null()) snapshot["provider_job"] = job_result;
         std::lock_guard<std::mutex> lock(state().mutex);
         if(snapshot.value("_sync_generation",std::string()) == state().acknowledged_generation &&
@@ -361,6 +441,48 @@ inline void refresh_current()
     Json current;
     current = fetch_refresh(endpoint(),ha_inventory_token(endpoint()));
     refresh(current);
+}
+
+template<class Reserve>
+std::optional<FilamentInventory::PrintJob> reserve_before_dispatch(const std::string &launch_key, Reserve &&reserve)
+{
+    EarlyReservation early{launch_key};
+    if (early_reservation()) throw std::logic_error("A print reservation is already being prepared");
+    std::optional<FilamentInventory::PrintJob> job;
+    std::exception_ptr failure;
+    bool cancelled = false;
+    {
+        HaNetworkOperation::Sequence operation;
+        early_reservation() = &early;
+        try { job = reserve(); }
+        catch (...) { failure = std::current_exception(); }
+        early_reservation() = nullptr;
+        cancelled = operation.was_cancelled();
+    }
+    if (job && !cancelled && early.journaled) {
+        try {
+            const auto path = journal("inventory");
+            auto record = read_journal(path);
+            if (record.at("early_cancel").at("id") != job->id)
+                throw std::runtime_error("Home Assistant reserved a different print attempt");
+            record.erase("early_cancel");
+            write_inventory_journal(path,record,true);
+            return job;
+        } catch (...) { failure = std::current_exception(); }
+    }
+    if (early.journaled) {
+        // The physical send cannot start from this path. Release any
+        // committed hold now, or leave its durable intent for reconnect.
+        try { refresh_current(); }
+        catch (const std::exception &) {
+            throw ReservationStopped(_u8L("Print not sent. Home Assistant will reconcile the cancelled reservation when you reconnect."));
+        }
+        if (cancelled) return std::nullopt;
+        throw ReservationStopped(_u8L("Print not sent. The Home Assistant reservation was released; reopen the send dialog to try again."));
+    }
+    if (cancelled) return std::nullopt;
+    if (failure) std::rethrow_exception(failure);
+    return job; // no authoritative mutation (not a new hold)
 }
 
 inline Json provider_job(const std::string &command, const std::string &job_uuid, const Json &data)

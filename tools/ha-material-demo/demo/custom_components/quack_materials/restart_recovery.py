@@ -52,6 +52,11 @@ class RestartRecovery:
         self.timezone = ZoneInfo(store.settings.get('restart_timezone', 'UTC'))
         with store.connection() as db:
             db.execute('BEGIN IMMEDIATE')
+            for prior in self._records(db):
+                if (prior['pending'] and not prior.get('blocks_observation', True)
+                        and prior.get('reason') == 'consumption_requires_review'
+                        and self._close_unallocated_declaration(db, prior)):
+                    self._save(db, prior)
             jobs = db.execute('''SELECT DISTINCT j.* FROM jobs j
                 LEFT JOIN observations o ON o.job_uuid=j.uuid AND o.provider=?
                 LEFT JOIN provider_dispatch d ON d.job_uuid=j.uuid
@@ -73,6 +78,32 @@ class RestartRecovery:
 
     def _key(self, ident):
         return 'restart_review:' + self.provider + ':' + ident
+
+    def _close_unallocated_declaration(self, db, record):
+        """Separate a declared lifecycle outcome from unknown material usage.
+
+        An observation-only attempt has no dispatch or allocated rolls to
+        settle. Its quantity review stays on the job, not in restart identity
+        confirmation. Never fabricate a zero-consumption settlement.
+        """
+        ident = record['job_uuid']
+        job = db.execute('SELECT allocations,settlement FROM jobs WHERE uuid=?', (ident,)).fetchone()
+        origin = db.execute('SELECT source FROM origins WHERE job_uuid=?', (ident,)).fetchone()
+        if (not job or job['settlement'] is not None or json.loads(job['allocations'])
+                or not origin or origin['source'] != 'printer_observation'
+                or db.execute('SELECT 1 FROM provider_dispatch WHERE job_uuid=?', (ident,)).fetchone()):
+            return False
+        terminal = db.execute("SELECT data FROM events WHERE kind='observed_terminal' AND json_extract(data,'$.uuid')=? ORDER BY id DESC LIMIT 1", (ident,)).fetchone()
+        declaration = json.loads(terminal['data']) if terminal else {}
+        outcome = declaration.get('outcome')
+        expected = ('completed','original_completed') if outcome == 'finish' else ('failed','original_failed')
+        if (outcome not in ('finish','failed')
+                or declaration.get('identity_quality') != 'manual_restart_confirmation'
+                or declaration.get('declaration') not in expected):
+            return False
+        record.update(pending=False, blocks_observation=False, requires_confirmation=False,
+                      consumption_pending=True, reason='confirmed_' + ('completed' if outcome == 'finish' else 'failed') + '_consumption_unknown')
+        return True
 
     def _load(self, db, ident):
         row = db.execute('SELECT data FROM bridge WHERE id=?', (self._key(ident),)).fetchone()
@@ -398,6 +429,7 @@ class RestartRecovery:
                 if settled is None:
                     db.execute("UPDATE jobs SET state='needs_review',updated_at=? WHERE uuid=?", (stamp(), ident))
                     record.update(reason='consumption_requires_review', requires_confirmation=True)
+                    self._close_unallocated_declaration(db, record)
                 else:
                     record.update(pending=False, reason='confirmed_' + outcome)
             self._save(db, record)

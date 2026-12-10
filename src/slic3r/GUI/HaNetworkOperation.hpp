@@ -136,6 +136,11 @@ public:
         sequence.m_disabler.reset();
         sequence.m_dialog->Hide();
     }
+    bool was_cancelled() const
+    {
+        const auto *sequence = active();
+        return sequence && sequence->m_canceled.load();
+    }
     Sequence(const Sequence&) = delete;
     Sequence& operator=(const Sequence&) = delete;
 private:

@@ -5,6 +5,8 @@ import re
 from time import monotonic
 from uuid import UUID, uuid4
 
+from .topology import SUPPORTED_SLOTS
+
 
 def roll_name(roll):
     product = roll.get('product') or roll.get('material_type') or 'Filament'
@@ -163,7 +165,7 @@ async def setup_filament_checks(hass, store, settings, allowed):
 
     # This explicit admin service sends a dummy notification and has no print command.
     async_register_admin_service(hass, 'quack_materials', 'test_filament_check', dummy_service,
-                                 schema=vol.Schema({vol.Required('slot'): vol.In(store.active_slots)}))
+                                 schema=vol.Schema({vol.Required('slot'): vol.In(SUPPORTED_SLOTS)}))
 
     async def scan(ident, spool):
         def find():

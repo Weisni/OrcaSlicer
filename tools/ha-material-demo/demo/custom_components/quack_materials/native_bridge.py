@@ -121,6 +121,7 @@ class NativeBridge:
         return self.snapshot()
 
     def project_native(self,db,spools,jobs,revision):
+        from .provider import DEFAULTS
         row=db.execute("SELECT data FROM bridge WHERE id='native'").fetchone()
         if not row: return None
         bundle=copy.deepcopy(json.loads(row['data'])); t=bundle['tables']
@@ -194,6 +195,10 @@ class NativeBridge:
             if native is None:
                 native=dict(id=j['uuid'],idempotency_key='ha:'+j['uuid'],job_name=j['name'],printer_id='duck-poop-demo',created_at=j['created_at'],updated_at=j['updated_at'])
                 t['print_jobs'].append(native)
+            # Printer-panel repeats have no Quack-created baseline. Complete
+            # both new and legacy rows before the native SQLite graph check.
+            for field,value in DEFAULTS['print_jobs'].items():
+                native.setdefault(field,value)
             native['customer_order_id']=j.get('customer_order_uuid')
             native['state']={'paused':'printing','failed':'completed' if j['settlement'] else 'needs_review'}.get(j['state'],j['state'])
             if j['settlement'] and not native.get('completed_at'):

@@ -6,6 +6,7 @@ import re
 import time
 
 from .store import Conflict, SLOTS, now
+from .topology import SUPPORTED_SLOTS
 
 # Verified against the installed Bambu integration's filaments_detail.json.
 PROFILES = {
@@ -25,7 +26,7 @@ class CommandNotSent(Conflict):
 
 def validate_config(config, active_slots=SLOTS):
     slots = config.get('slots', {})
-    if not isinstance(slots, dict) or not set(active_slots) <= set(slots) or set(slots) - set(SLOTS):
+    if not isinstance(slots, dict) or not set(active_slots) <= set(slots) or set(slots) - set(SUPPORTED_SLOTS):
         raise ValueError('Configure the enabled verified printer slot entities')
     if any(not isinstance(v, str) or not re.fullmatch(r'sensor\.[a-z0-9_]+', v) for v in slots.values()):
         raise ValueError('Invalid printer slot entity')
@@ -37,7 +38,7 @@ def printer_payload(roll, slot, config):
     if slot not in config['slots']:raise Conflict('Printer slot is disabled')
     material = roll.get('material_type', '').strip().upper()
     profile = PROFILES.get(material)
-    if not profile or slot not in profile.get('allowed_slots', SLOTS):
+    if not profile or slot not in profile.get('allowed_slots', SUPPORTED_SLOTS):
         raise Conflict('No verified printer profile / slot compatibility for this material')
     if roll.get('status', 'active') != 'active' or roll.get('remaining_mg', 0) <= 0:
         raise Conflict('Select an active, nonempty inventory roll')
@@ -90,8 +91,8 @@ def material_acknowledged(state, operation):
 
 
 class AssignmentCoordinator:
-    def __init__(self, store, config, send, read_slot, ready, executor, timeout=15, interval=0.25):
-        self.store, self.config = store, validate_config(config, store.active_slots)
+    def __init__(self, store, config, send, read_slot, ready, executor, timeout=15, interval=0.25, *, active_slots=None):
+        self.store, self.config = store, validate_config(config, store.active_slots if active_slots is None else active_slots)
         self.send, self.read_slot, self.ready, self.executor = send, read_slot, ready, executor
         self.timeout, self.interval = timeout, interval
         self.lock = asyncio.Lock()
@@ -117,7 +118,7 @@ class AssignmentCoordinator:
     def request_fields(request):
         keys = ('slot', 'spool_uuid', 'revision', 'inventory_revision', 'request_key')
         data = {key:request[key] for key in keys}
-        if (data['slot'] not in SLOTS or type(data['revision']) is not int
+        if (data['slot'] not in SUPPORTED_SLOTS or type(data['revision']) is not int
                 or type(data['inventory_revision']) is not int
                 or not isinstance(data['spool_uuid'], str)
                 or not isinstance(data['request_key'], str)
@@ -386,7 +387,7 @@ class AssignmentCoordinator:
         """Send each current desired metadata payload at most once; polling only acknowledges it."""
         for slot in self.config['slots']:
             # Yield the mutation lock between slots. Background metadata never
-            # monopolizes it for six printer timeouts while a client is saving.
+            # monopolizes it for several printer timeouts while a client is saving.
             async with self.lock:
                 if not self.ready() or await self.executor(self.pending):
                     return

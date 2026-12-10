@@ -4,6 +4,9 @@ import re
 import uuid
 from datetime import datetime, timezone
 
+from .access import validate_roll_guard
+from .rainbow import validate_preview
+
 
 def stamp(): return datetime.now(timezone.utc).isoformat()
 
@@ -17,6 +20,16 @@ class Lifecycle:
 
     def lifecycle(self, action, request):
         from .store import Conflict, weight
+        if action == 'rainbow_preview':
+            if request.keys() != {'spool_uuid', 'revision', 'request_key', 'rainbow_preview'}:
+                raise ValueError('Invalid rainbow preview request fields')
+            ident = request['spool_uuid']
+            if not isinstance(ident, str) or str(uuid.UUID(ident)) != ident.lower():
+                raise ValueError('Invalid roll UUID')
+        has_preview = action in ('create', 'edit', 'rainbow_preview') and 'rainbow_preview' in request
+        if has_preview:
+            validate_roll_guard(request)
+            preview = validate_preview(request['rainbow_preview'])
         with self.connection() as db:
             db.execute('BEGIN IMMEDIATE')
             key=request.get('request_key')
@@ -27,9 +40,22 @@ class Lifecycle:
                     if prior['payload']!=fingerprint: raise Conflict('Request key reused with different data')
                     return json.loads(prior['result'])
             if 'revision' in request and request['revision']!=self._revision(db): raise Conflict('HA changed; reload before saving')
+            if action == 'rainbow_preview':
+                row = db.execute('SELECT data FROM spools WHERE uuid=?', (ident,)).fetchone()
+                if row is None:
+                    raise ValueError('Unknown roll UUID')
+                metadata = json.loads(row['data'])
+                metadata['rainbow_preview'] = preview
+                db.execute('UPDATE spools SET data=? WHERE uuid=?', (json.dumps(metadata), ident))
+                self.event(db, action, dict(spool_uuid=ident, rainbow_preview=preview))
+                result = dict(uuid=ident, revision=self._revision(db), rainbow_preview=preview)
+                db.execute('INSERT INTO receipts VALUES (?,?,?)', (key, fingerprint, json.dumps(result)))
+                return result
             if action=='create':
                 ident=str(uuid.uuid4())  # Client never supplies a manually entered UUID.
                 data=dict(request); data.pop('request_key',None); data.pop('uuid',None); data.pop('revision',None)
+                if has_preview:
+                    data['rainbow_preview'] = preview
                 for field in ('product','manufacturer','material_type'):
                     if not isinstance(data.get(field),str) or not data[field].strip() or len(data[field])>256:
                         raise ValueError('Provide '+field)
@@ -60,6 +86,8 @@ class Lifecycle:
                     if data.get('status')=='archived': raise Conflict('Restore archived roll before weighing')
                     data.update(status='active' if amount else 'empty',weight_quality='measured')
                 elif action=='edit':
+                    if has_preview:
+                        data['rainbow_preview'] = preview
                     for field in ('product','manufacturer','material_preset'):
                         if field in request:
                             if not isinstance(request[field],str) or (field!='material_preset' and not request[field].strip()) or len(request[field])>256: raise ValueError('Invalid '+field)

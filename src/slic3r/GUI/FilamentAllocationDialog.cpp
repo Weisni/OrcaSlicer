@@ -1,4 +1,5 @@
 #include "FilamentAllocationDialog.hpp"
+#include "HaInventoryAuthority.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -655,10 +656,17 @@ FilamentReservationResult reserve_filament_for_print(
                 dialog.selected_customer_order_id(), allocations);
             if (context.refresh_inventory)
                 context.refresh_inventory();
-            return {
-                FilamentReservationDecision::reserved,
-                store.reserve_job(plan.job, plan.allocations)
-            };
+            if (context.fixed_allocations && HaInventoryAuthority::enabled()) {
+                auto job = HaInventoryAuthority::reserve_before_dispatch(launch_key,[&] {
+                    return store.reserve_job(plan.job,plan.allocations);
+                });
+                if (!job) return {FilamentReservationDecision::cancelled,std::nullopt};
+                return {FilamentReservationDecision::reserved,std::move(job)};
+            }
+            return {FilamentReservationDecision::reserved,store.reserve_job(plan.job,plan.allocations)};
+        } catch (const HaInventoryAuthority::ReservationStopped &exception) {
+            wxMessageBox(from_u8(exception.what()),_L("Assign filament spools"),wxOK | wxICON_WARNING,parent);
+            return {FilamentReservationDecision::cancelled,std::nullopt};
         } catch (const std::exception &exception) {
             wxMessageBox(
                 from_u8(exception.what()), _L("Assign filament spools"),

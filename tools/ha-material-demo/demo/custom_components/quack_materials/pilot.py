@@ -30,9 +30,10 @@ class Pilot:
             dispatch={r['job_uuid']:r['status'] for r in db.execute('SELECT job_uuid,status FROM provider_dispatch')}
             for job in data['jobs']:
                 from .dispatch_review import can_discard_provider
-                job['can_discard_provider']=can_discard_provider(db,job)
+                inventory_job={**job,'state':job.get('inventory_state',job['state'])}
+                job['can_discard_provider']=can_discard_provider(db,inventory_job)
                 job['observed_outcome']=terminal.get(job['uuid'])
-                job['can_reconcile_provider']=bool(job['source']=='quack_provider' and job['state']=='needs_review' and
+                job['can_reconcile_provider']=bool(job['source']=='quack_provider' and inventory_job['state']=='needs_review' and
                     not job['settlement'] and job['allocations'] and dispatch.get(job['uuid'])=='terminal' and
                     job['observed_outcome'] in ('failed','finish'))
         recovery=getattr(self,'restart_recovery',None)

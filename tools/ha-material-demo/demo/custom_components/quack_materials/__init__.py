@@ -14,7 +14,8 @@ async def async_setup(hass, config):
     from functools import partial
     from datetime import timedelta
     from .store import Store, Conflict
-    from .access import may_read, may_write
+    from .access import ROLL_PERMISSIONS, may_read, may_write, validate_delegated_action
+    from .roll_permissions import PermissionConflict, RollPermissions, is_permission_owner
     from .read_api import materials, native_page, profile, sync, profile_content
     from .recovery import export_recovery
     from .accounting import accounting
@@ -43,6 +44,19 @@ async def async_setup(hass, config):
     if database not in ('quack_material_inventory.sqlite3','quack_material_demo.sqlite3'): raise ValueError('Use a dedicated inventory database filename')
     allowed=settings.get('allowed_sync_users',[])
     if not isinstance(allowed,list) or any(not isinstance(v,str) or not re.fullmatch(r'[a-zA-Z0-9_-]{1,64}',v) for v in allowed): raise ValueError('Invalid synchronization user IDs')
+    allowed_roll_create=settings.get('allowed_roll_create_users',[])
+    if not isinstance(allowed_roll_create,list) or any(
+        not isinstance(v,str) or not re.fullmatch(r'[a-zA-Z0-9_-]{1,64}',v)
+        for v in allowed_roll_create
+    ):
+        raise ValueError('Invalid roll creation user IDs')
+    if not set(allowed_roll_create).issubset(allowed):
+        raise ValueError('Roll creation users must already have inventory access')
+    permissions = RollPermissions(hass, allowed_roll_create, allowed)
+    await permissions.load()
+
+    def can_delegate(user, permission):
+        return bool(permission and permissions.eligible(user) and permissions.enabled(user.id, permission))
     catalog=Path(__file__).with_name('profile_catalog.json')
     if catalog.is_file():
         settings['profile_catalog']=await hass.async_add_executor_job(lambda: json.loads(catalog.read_text(encoding='utf-8')))
@@ -160,7 +174,11 @@ async def async_setup(hass, config):
 
         async def apply(self, request, action, bind=lambda data: data):
             user=request.get('hass_user')
-            if not (may_read(user,allowed) if action=='label' else may_write(user,allowed,action)):
+            permission = ROLL_PERMISSIONS.get(action)
+            delegated = can_delegate(user, permission)
+            authorized = (may_read(user, allowed) if action == 'label'
+                          else delegated or may_write(user, allowed, action))
+            if not authorized:
                 return self.json({'error': 'Inventory write access denied'}, status_code=403)
             try:
                 if mode!='demo' and action in ('start','finish'):
@@ -170,14 +188,30 @@ async def async_setup(hass, config):
                 if length is not None and not 0<length<=limit: raise ValueError('Request exceeds limit')
                 data = bind(await request.json())
                 if len(json.dumps(data).encode())>limit: raise ValueError('Request exceeds limit')
-                if assignment and action != 'label':
+                if delegated and action in ('create', 'edit') and isinstance(data, dict) and 'rainbow_preview' in data:
+                    return self.json({'error': 'Rainbow preview requires administrator access'}, status_code=403)
+                def check_delegation():
+                    if not delegated:
+                        return True
+                    if not can_delegate(user, permission):
+                        return False
+                    validate_delegated_action(action, data, can_delegate(user, 'weigh'))
+                    return True
+
+                if not check_delegation():
+                    return self.json({'error': 'Inventory write access denied'}, status_code=403)
+                if assignment and action not in ('label', 'rainbow_preview'):
                     async with assignment.lock:
                         bookkeeping=action in ('order_paid','order_cost_items','restart_confirmation','discard_provider') or (action=='provider_job' and isinstance(data,dict) and data.get('command') in ('dispatch_result','bind_external_id'))
                         replay=await hass.async_add_executor_job(store.provider_request_recorded,action,data)
-                        if await hass.async_add_executor_job(assignment.pending) and action not in ('reconcile_observed','reconcile_provider','set_print_status') and not bookkeeping and not replay:
+                        if action == 'provider_job' and not replay:
+                            assignment.ams_topology.check_print_bindings(data)
+                        if await hass.async_add_executor_job(assignment.pending) and action not in ('reconcile_observed','reconcile_provider','set_print_status','edit_print_status') and not bookkeeping and not replay:
                             raise Conflict('Resolve the pending printer assignment first')
                         if action == 'assign' and data.get('spool_uuid') is not None:
                             raise Conflict('Use the coordinated printer assignment dialog')
+                        if not check_delegation():
+                            return self.json({'error': 'Inventory write access denied'}, status_code=403)
                         result = (await preheat_runtime.dispatch(action, data) if preheat_runtime is not None
                                   else await hass.async_add_executor_job(store.dispatch, action, data))
                 else:
@@ -189,6 +223,32 @@ async def async_setup(hass, config):
                 return self.json({'error': str(error)}, status_code=409)
             except (ValueError, KeyError, TypeError):
                 return self.json({'error': 'Invalid inventory request'}, status_code=400)
+
+
+    class RollPermissionsView(HomeAssistantView):
+        url = '/api/quack_materials/roll_permissions'
+        name = 'api:quack_materials:roll_permissions'
+        requires_auth = True
+
+        async def get(self, request):
+            if not is_permission_owner(request.get('hass_user')):
+                return self.json({'error': 'Owner access required'}, status_code=403)
+            return self.json(await permissions.list_accounts())
+
+        async def post(self, request):
+            if not is_permission_owner(request.get('hass_user')):
+                return self.json({'error': 'Owner access required'}, status_code=403)
+            try:
+                length = getattr(request, 'content_length', None)
+                if length is None or not 0 < length <= 1024:
+                    raise ValueError('Invalid permission request size')
+                return self.json(await permissions.set_account(await request.json()))
+            except PermissionConflict:
+                return self.json({'error': 'Berechtigung wurde zwischenzeitlich geändert. Bitte neu öffnen.'}, status_code=409)
+            except (ValueError, KeyError, TypeError):
+                return self.json({'error': 'Dieses Konto oder diese Berechtigung ist nicht zulässig.'}, status_code=400)
+            except OSError:
+                return self.json({'error': 'Berechtigung konnte nicht gespeichert werden.'}, status_code=503)
 
     class RestPrintTransitionView(HomeAssistantView):
         url = '/api/quack_materials/v1/print-jobs/{job_uuid}/transitions/{command}'
@@ -259,6 +319,11 @@ async def async_setup(hass, config):
             if not may_read(user,allowed): return self.json({'error':'Inventory access denied'},status_code=403)
             data=await hass.async_add_executor_job(store.management_snapshot)
             data['can_edit']=bool(user and user.is_admin)
+            data['can_manage_roll_permissions']=is_permission_owner(user)
+            data['can_manage_ams'] = bool(assignment and data['can_edit'])
+            data['roll_permissions'] = {permission: data['can_edit'] or can_delegate(user, permission)
+                                        for permission in dict.fromkeys(ROLL_PERMISSIONS.values())}
+            data['can_create_roll'] = data['roll_permissions']['create']
             data['rest_v1_routes']=True
             if preheat_runtime is not None and job_preheat_enabled:
                 data['job_preheats'] = await hass.async_add_executor_job(preheat_runtime.core.summaries)
@@ -508,6 +573,7 @@ async def async_setup(hass, config):
     hass.http.register_view(DemoView())
     hass.http.register_view(ActionView())
     hass.http.register_view(InventoryView())
+    hass.http.register_view(RollPermissionsView())
     hass.http.register_view(NativeSnapshotView())
     hass.http.register_view(ProfileView())
     hass.http.register_view(RecoveryView())
@@ -541,14 +607,29 @@ async def async_setup(hass, config):
     if assignment:
         from homeassistant.core import callback
         from .slot_api import reported_slot_state
-        entity_slots = {entity:slot for slot,entity in assignment.config['slots'].items()}
+        from .ams import register_ams_view
+        entity_slots = {}
+        cancel_slots = None
+
         @callback
         def slot_changed(event):
             slot = entity_slots.get(event.data.get('entity_id'))
             if slot:
-                assignment.note_presence(slot, reported_slot_state(event.data.get('new_state')))
+                entity = event.data.get('entity_id')
+                if assignment.ams_topology.slot_available(slot, entity):
+                    assignment.note_presence(slot, reported_slot_state(event.data.get('new_state')))
             request_metadata_refresh()
-        cancel_slots = async_track_state_change_event(hass, list(assignment.config['slots'].values()), slot_changed)
+
+        @callback
+        def watch_slots():
+            nonlocal entity_slots, cancel_slots
+            if cancel_slots is not None:
+                cancel_slots()
+            entity_slots = {entity: slot for slot, entity in assignment.config['slots'].items()}
+            cancel_slots = async_track_state_change_event(hass, list(entity_slots), slot_changed)
+
+        watch_slots()
+        register_ams_view(hass, assignment, watch_slots)
         hass.bus.async_listen_once('homeassistant_stop', lambda event: cancel_slots())
     if job_preheat_enabled or manual_preheat_enabled:
         from .preheat_runtime import PreheatRuntime

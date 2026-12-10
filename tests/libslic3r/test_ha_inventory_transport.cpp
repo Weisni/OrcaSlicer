@@ -1,3 +1,4 @@
+#include "libslic3r/HaEarlyReservationCancel.hpp"
 #include <catch2/catch_test_macros.hpp>
 #include <ctime>
 #include "libslic3r/HaInventoryTransport.hpp"
@@ -346,4 +347,64 @@ TEST_CASE("Recovery retains unsupported stockless commands rather than sending t
     CHECK_NOTHROW(provider_job_request(source, saved, new_ha));
     saved["job_uuid"] = "../../unsafe";
     CHECK_THROWS(provider_job_request(source, saved, new_ha));
+}
+
+TEST_CASE("Cancelled initial HA reservation yields one idempotent discard and never changes other jobs", "[HaInventoryTransport]")
+{
+    using namespace Slic3r::HaEarlyReservationCancel;
+    const auto row = Json{{"id","our-print"},{"idempotency_key","one-launch"},{"printer_id","P2S-sim"},
+                          {"state","reserved"},{"updated_at","2026-12-10T12:00:00Z"}};
+    const auto payload = Json{{"request_key","reserve"},{"revision",42},{"changes",Json::array({
+        {{"table","print_jobs"},{"before",nullptr},{"after",row}},
+        {{"table","allocations"},{"before",nullptr},{"after",{{"job_id","our-print"}}}}
+    })}};
+    CHECK(tracked_job(payload,"one-launch") == row);
+    CHECK_THROWS(tracked_job(payload,"different-launch"));
+    auto other = row;
+    other["id"] = "unrelated-print";
+    auto snapshot = Json{{"revision",43},{"native_bundle",{{"tables",{{"print_jobs",Json::array({other})}}}}}};
+    CHECK(discard_delta(snapshot,row,"reserve").is_null()); // Reserve never committed.
+    auto &projected = snapshot["native_bundle"]["tables"]["print_jobs"];
+    projected.push_back(row); // Server committed, but response was timed out/cancelled.
+    const auto inverse = discard_delta(snapshot,row,"reserve");
+    CHECK(inverse.at("request_key") == "cancel:reserve");
+    REQUIRE(inverse.at("changes").size() == 1);
+    CHECK(inverse.at("changes").front().at("before") == row);
+    CHECK(inverse.at("changes").front().at("after").at("state") == "discarded");
+    CHECK(inverse == discard_delta(snapshot,row,"reserve"));
+    projected.back()["state"] = "discarded";
+    CHECK(discard_delta(snapshot,row,"reserve").is_null()); // Lost inverse response; verify.
+    projected.back()["state"] = "printing";
+    CHECK_THROWS(discard_delta(snapshot,row,"reserve")); // Never drop a real attempt or its stock.
+    projected.back()["state"] = "reserved";
+    projected.back()["printer_id"] = "different-printer";
+    CHECK_THROWS(discard_delta(snapshot,row,"reserve"));
+}
+
+TEST_CASE("Only definitive early cancel row CAS rejection can rebuild the saved inverse", "[HaInventoryTransport]")
+{
+    using namespace Slic3r::HaEarlyReservationCancel;
+    const auto row = Json{{"id","our-print"},{"idempotency_key","one-launch"},{"printer_id","P2S-sim"},
+                          {"state","reserved"},{"updated_at","2026-12-10T12:00:00Z"}};
+    auto snapshot = Json{{"revision",43},{"native_bundle",{{"tables",{{"print_jobs",Json::array({row})}}}}}};
+    const auto saved = discard_delta(snapshot,row,"reserve");
+    const char *row_conflict = "Selected provider row changed; refresh before editing";
+    CHECK(definitive_row_conflict(409,row_conflict));
+    CHECK_FALSE(definitive_row_conflict(0,row_conflict)); // Timeout or cancellable transport.
+    CHECK_FALSE(definitive_row_conflict(409,"Provider request key reused"));
+    CHECK_FALSE(definitive_row_conflict(409,""));
+    CHECK_THROWS(refreshed_discard_delta(snapshot,row,"reserve",saved)); // No fresh authority.
+    snapshot["revision"] = 44;
+    auto &projected = snapshot["native_bundle"]["tables"]["print_jobs"].front();
+    projected["updated_at"] = "2026-12-10T12:00:05Z";
+    const auto new_body = refreshed_discard_delta(snapshot,row,"reserve",saved);
+    CHECK(new_body.at("revision") == 44);
+    CHECK(new_body.at("request_key") == "cancel:reserve:r44");
+    CHECK(saved.at("request_key") == "cancel:reserve");
+    CHECK(new_body.at("changes").front().at("before") == projected);
+    CHECK(new_body == refreshed_discard_delta(snapshot,row,"reserve",saved));
+    projected["state"] = "discarded";
+    CHECK(refreshed_discard_delta(snapshot,row,"reserve",saved).is_null());
+    projected["state"] = "printing";
+    CHECK_THROWS(refreshed_discard_delta(snapshot,row,"reserve",saved));
 }
