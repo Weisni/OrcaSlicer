@@ -18,7 +18,9 @@ namespace Slic3r::GUI {
 class HaInventoryRequestError : public std::runtime_error {
 public:
     unsigned status;
-    HaInventoryRequestError(unsigned code,const std::string &message):std::runtime_error(message),status(code){}
+    std::string server_error;
+    HaInventoryRequestError(unsigned code,const std::string &message,const std::string &error = {})
+        :std::runtime_error(message),status(code),server_error(error){}
 };
 inline bool ha_inventory_demo_enabled() { return wxGetApp().app_config->get("ha_material_demo_enabled")=="1" || wxGetApp().app_config->get("ha_material_provider_enabled")=="1"; }
 // Worker callers capture credentials on the GUI thread before scheduling work.
@@ -48,9 +50,14 @@ inline nlohmann::json ha_inventory_request_raw_with_token(const std::string &end
         std::string detail = status == 0 ? "Could not connect to Home Assistant" :
             "Home Assistant returned HTTP " + std::to_string(status);
         if (!transport_error.empty()) detail += ": " + transport_error;
-        try { auto body=nlohmann::json::parse(response); detail += ": " + body.at("error").get<std::string>(); } catch(...){}
+        std::string server_error;
+        try {
+            auto body=nlohmann::json::parse(response);
+            detail += ": " + body.at("error").get<std::string>();
+            if (transport_error.empty()) server_error=body.at("error").get<std::string>();
+        } catch(...){}
         if (posting) detail += ". If the write was sent, retry its saved request to reconcile the outcome.";
-        throw HaInventoryRequestError(status,detail);
+        throw HaInventoryRequestError(status,detail,server_error);
     }
     return nlohmann::json::parse(response);
     });
