@@ -1215,8 +1215,8 @@ struct Store::Impl
         spool.price_currency        = statement.text(13);
         spool.current_weight_mg     = statement.integer64(14);
         spool.reserved_weight_mg    = statement.integer64(15);
-        spool.available_weight_mg   = checked_subtract(
-            spool.current_weight_mg, spool.reserved_weight_mg, "Available filament");
+        spool.available_weight_mg   = std::max<Milligrams>(0, checked_subtract(
+            spool.current_weight_mg, spool.reserved_weight_mg, "Available filament"));
         spool.created_at            = statement.text(16);
         spool.updated_at            = statement.text(17);
         return spool;
@@ -2603,7 +2603,7 @@ PrintJob Store::reserve_job(const PrintJobInput &job, const std::vector<Allocati
             "Available filament");
         if (available < required) {
             std::ostringstream message;
-            message << "Spool '" << spool.name << "' has " << available
+            message << "Spool '" << spool.name << "' has " << std::max<Milligrams>(0, available)
                     << " mg available but the print requires " << required << " mg";
             throw Error(ErrorCode::insufficient_stock, message.str());
         }
@@ -2842,7 +2842,7 @@ PrintJob Store::update_print_job(
                 "Available filament");
             if (available < required) {
                 std::ostringstream message;
-                message << "Spool '" << spool.name << "' has " << available
+                message << "Spool '" << spool.name << "' has " << std::max<Milligrams>(0, available)
                         << " mg available but the print requires " << required
                         << " mg";
                 throw Error(ErrorCode::insufficient_stock, message.str());
@@ -3806,8 +3806,18 @@ void Store::import_ha_bundle_impl(const std::string &payload, const std::string 
     // supplied, including complete row fields, before publishing its revision.
     if(authoritative && HaInventoryTransport::canonical_bundle(export_demo_unlocked(m_impl->db)) != HaInventoryTransport::canonical_bundle(root))
         throw Error(ErrorCode::validation,"HA inventory graph changed during import");
-    auto stock=demo_query(m_impl->db,"SELECT s.id FROM spools s WHERE COALESCE((SELECT SUM(delta_mg) FROM stock_events e WHERE e.spool_id=s.id),0)<COALESCE((SELECT SUM(a.estimated_weight_mg) FROM allocations a JOIN print_jobs j ON j.id=a.job_id WHERE a.spool_id=s.id AND j.state IN ('reserved','printing','needs_review')),0)");
-    if(sqlite3_step(stock.get())!=SQLITE_DONE) throw Error(ErrorCode::conflict,"Demo reservations exceed stock");
+    // A trusted HA mirror can hold a real shortage and a negative booked
+    // balance. The native inventory and local demo still enforce admission.
+    if (!authoritative) {
+        const auto stock = demo_query(m_impl->db,
+            "SELECT s.id FROM spools s "
+            "WHERE COALESCE((SELECT SUM(delta_mg) FROM stock_events e WHERE e.spool_id=s.id),0) "
+            "< COALESCE((SELECT SUM(a.estimated_weight_mg) FROM allocations a "
+            "JOIN print_jobs j ON j.id=a.job_id WHERE a.spool_id=s.id "
+            "AND j.state IN ('reserved','printing','needs_review')),0)");
+        if (sqlite3_step(stock.get()) != SQLITE_DONE)
+            throw Error(ErrorCode::conflict, "Demo reservations exceed stock");
+    }
     if(!sync_state.empty()) {
         auto state=selected_state;
         if(!state.value("explicit_sync",false)) state["bundle"]=export_demo_unlocked(m_impl->db);
