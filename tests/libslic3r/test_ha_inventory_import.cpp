@@ -86,3 +86,82 @@ TEST_CASE("Authoritative imports preserve unknown allocation actuals omitted by 
     CHECK_THROWS(store.import_authoritative_ha_bundle(incomplete.dump(),ack(initial)));
     CHECK(Json::parse(store.export_ha_demo_bundle()) == initial);
 }
+
+TEST_CASE("Authoritative HA import retains an existing reservation after a smaller weighing", "[HaInventoryImport][Regression]")
+{
+    const auto path = std::filesystem::temp_directory_path() / ("ha-stock-shortfall-" +
+        std::to_string(std::chrono::high_resolution_clock::now().time_since_epoch().count()) + ".sqlite3");
+    struct Cleanup { std::filesystem::path path; ~Cleanup() { std::error_code error; std::filesystem::remove(path, error); } } cleanup{path};
+    Store store(path.string());
+    SpoolInput input;
+    input.name = "Measured roll"; input.manufacturer = "Test"; input.material_type = "PLA";
+    input.color_hex = "#123456"; input.nominal_capacity_mg = 1000000; input.initial_weight_mg = 22000;
+    const auto roll = store.create_spool(input);
+    PrintJobInput job;
+    job.idempotency_key = "original"; job.job_name = "Original";
+    store.reserve_job(job, {{roll.id, 0, 20000}});
+    const auto original = Json::parse(store.export_ha_demo_bundle());
+    auto shortfall = original;
+    auto adjustment = original["tables"]["stock_events"][0];
+    adjustment["id"] = "799bf64d-15fc-4ed0-95c9-b7ee1a0e6312";
+    adjustment["operation_key"] = "ha-fixture-weighing";
+    adjustment["event_type"] = "set_remaining";
+    adjustment["delta_mg"] = -10000;
+    adjustment["balance_after_mg"] = 12000;
+    shortfall["tables"]["stock_events"].push_back(adjustment);
+    const auto ack = [&original](const char *generation) {
+        return Json{{"explicit_sync", true}, {"revision", 2}, {"generation", generation},
+                    {"_expected_local", original}}.dump();
+    };
+
+    SECTION("HA mirror retains authoritative facts and still rejects new allocation")
+    {
+        REQUIRE_NOTHROW(store.import_authoritative_ha_bundle(shortfall.dump(), ack("fixture")));
+        CHECK(Json::parse(store.export_ha_demo_bundle()) == shortfall);
+        const auto weighed = store.get_spool(roll.id);
+        CHECK(weighed.current_weight_mg == 12000);
+        CHECK(weighed.reserved_weight_mg == 20000);
+        CHECK(weighed.available_weight_mg == 0);
+        PrintJobInput additional;
+        additional.idempotency_key = "second"; additional.job_name = "Additional";
+        CHECK_THROWS_AS(store.reserve_job(additional, {{roll.id, 0, 1}}), Error);
+        CHECK(Json::parse(store.export_ha_demo_bundle()) == shortfall);
+    }
+    SECTION("A completed job retains its signed HA balance and later inventory adjustment")
+    {
+        shortfall["tables"]["print_jobs"][0]["state"] = "completed";
+        auto consumed = adjustment;
+        consumed["id"] = "4feec035-b17a-4f33-a753-685cbec310ea";
+        consumed["operation_key"] = "ha-fixture-consumption";
+        consumed["event_type"] = "consumption";
+        consumed["job_id"] = shortfall["tables"]["print_jobs"][0]["id"];
+        auto &allocation = shortfall["tables"]["allocations"][0];
+        consumed["allocation_id"] = allocation["id"];
+        allocation["actual_weight_mg"] = 20000;
+        allocation["actual_material_cost_micros"] = 400000;
+        consumed["delta_mg"] = -20000;
+        consumed["balance_after_mg"] = -8000;
+        shortfall["tables"]["stock_events"].push_back(consumed);
+        REQUIRE_NOTHROW(store.import_authoritative_ha_bundle(shortfall.dump(), ack("fixture")));
+        const auto booked = store.get_spool(roll.id);
+        CHECK(booked.current_weight_mg == -8000);
+        CHECK(booked.reserved_weight_mg == 0);
+        CHECK(booked.available_weight_mg == 0);
+
+        auto confirmed = shortfall;
+        adjustment["id"] = "b9de80e1-9c19-48ed-a468-d7586cfd5eb8";
+        adjustment["operation_key"] = "ha-fixture-inventory-confirmation";
+        adjustment["delta_mg"] = 8000;
+        adjustment["balance_after_mg"] = 0;
+        confirmed["tables"]["stock_events"].push_back(adjustment);
+        const auto next = Json{{"explicit_sync", true}, {"revision", 3}, {"_expected_local", shortfall}}.dump();
+        REQUIRE_NOTHROW(store.import_authoritative_ha_bundle(confirmed.dump(), next));
+        CHECK(store.get_spool(roll.id).current_weight_mg == 0);
+        CHECK(Json::parse(store.export_ha_demo_bundle()) == confirmed);
+    }
+    SECTION("Ordinary import still validates inventory and rolls back")
+    {
+        CHECK_THROWS_AS(store.import_ha_demo_bundle(shortfall.dump()), Error);
+        CHECK(Json::parse(store.export_ha_demo_bundle()) == original);
+    }
+}

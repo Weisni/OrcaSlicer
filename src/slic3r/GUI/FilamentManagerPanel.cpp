@@ -176,6 +176,8 @@ std::optional<Milligrams> warning_threshold(const Spool &spool)
 
 bool is_low_stock(const Spool &spool)
 {
+    if (spool.reserved_weight_mg > spool.current_weight_mg)
+        return true;
     const std::optional<Milligrams> threshold = warning_threshold(spool);
     return threshold && spool.available_weight_mg <= *threshold;
 }
@@ -193,6 +195,11 @@ long fill_level_percent(const Spool &spool)
 
 wxString warning_description(const Spool &spool)
 {
+    if (spool.current_weight_mg < 0)
+        return _L("Negative book balance") + ": " + format_weight(spool.current_weight_mg);
+    if (spool.reserved_weight_mg > spool.current_weight_mg)
+        return _L("Reservation shortfall") + ": " +
+               format_weight(spool.reserved_weight_mg - spool.current_weight_mg);
     const std::optional<Milligrams> threshold = warning_threshold(spool);
     if (!threshold)
         return _L("Off");
@@ -1790,7 +1797,7 @@ FilamentManagerPanel::FilamentManagerPanel(wxWindow *parent, wxWindowID id,
         _L("Reserved"), wxDATAVIEW_CELL_INERT, FromDIP(100), wxALIGN_RIGHT);
     m_spool_list->AppendTextColumn(
         _L("Available"), wxDATAVIEW_CELL_INERT, FromDIP(100), wxALIGN_RIGHT);
-    m_spool_list->AppendTextColumn(_L("Warning"), wxDATAVIEW_CELL_INERT, FromDIP(110));
+    m_spool_list->AppendTextColumn(_L("Warning"), wxDATAVIEW_CELL_INERT, FromDIP(240));
     m_spool_list->AppendTextColumn(_L("Identifiers"), wxDATAVIEW_CELL_INERT, FromDIP(140));
     style_data_view(m_spool_list);
     spools_sizer->Add(m_spool_list, 1, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, FromDIP(10));
@@ -2281,7 +2288,7 @@ void FilamentManagerPanel::refresh_spools()
             format_money(spool.material_price_per_kg_micros, spool.price_currency));
         values.emplace_back(fill_level_percent(spool));
         values.emplace_back(
-            format_weight(spool.current_weight_mg) + " / " +
+            format_weight(std::max<Milligrams>(0, spool.current_weight_mg)) + " / " +
             format_weight(spool.nominal_capacity_mg));
         values.emplace_back(format_weight(spool.reserved_weight_mg));
         values.emplace_back(format_weight(spool.available_weight_mg));
