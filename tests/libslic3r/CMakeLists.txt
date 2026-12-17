@@ -45,6 +45,7 @@ add_executable(${_TEST_NAME}_tests
     test_preset_options.cpp
     test_edge_grid.cpp
     test_elephant_foot_compensation.cpp
+    test_filament_search.cpp
     test_filament_inventory.cpp
     test_filament_inventory_service.cpp
     test_filament_reservation_plan.cpp

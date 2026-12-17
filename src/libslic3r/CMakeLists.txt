@@ -575,6 +575,7 @@ set(lisbslic3r_sources
     Zipper.hpp
     FilamentGroup.hpp
     FilamentGroup.cpp
+    FilamentSearch.hpp
     FilamentInventory.hpp
     FilamentInventory.cpp
     ExternalFilamentPlan.hpp

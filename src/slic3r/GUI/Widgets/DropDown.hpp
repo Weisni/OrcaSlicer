@@ -4,6 +4,7 @@
 #include <boost/date_time/posix_time/posix_time.hpp>
 #include <wx/event.h>
 #include <vector>
+#include <functional>
 #include <cstddef>
 #include <utility>
 #include <wx/gdicmn.h>
@@ -16,6 +17,7 @@
 #include "StateHandler.hpp"
 #include "PopupWindow.hpp"
 
+class TextInput;
 class wxDC;
 class wxWindow;
 
@@ -56,6 +58,16 @@ private:
     bool               need_sync  = false;
     int                selection  = -1;
     int                hover_item = -1;
+
+    TextInput *search = nullptr;
+    wxString no_matches;
+    std::function<std::vector<int>(const wxString &)> filter;
+    std::vector<int> matches;
+    bool filtering = false;
+    int unfiltered_height = 0;
+    int searchHeight() const;
+    void updateSearch();
+    void searchKey(wxKeyEvent &event);
 
     DropDown * subDropDown { nullptr };
     DropDown * mainDropDown { nullptr };
@@ -115,6 +127,8 @@ public:
     void SetUseContentWidth(bool use, bool limit_max_content_width = false);
 
     void SetAlignIcon(bool align);
+    void EnableSearch(const wxString &hint, const wxString &empty_label,
+                      std::function<std::vector<int>(const wxString &)> find_rows);
 
 public:
     void Rescale();

@@ -180,3 +180,8 @@ Source: user instructions and the root `AGENTS.md`, recorded 2026-09-24.
   printer is connected. Users can switch Standard and High Flow without printer
   synchronization. Use the chosen flow for HA profile lookup and retain the
   installed-nozzle check at print submission.
+
+- In the filament picker, match all search terms across the row as the user
+  types. Preserve partial and fuzzy matching, including `goo` for ELEGOO and
+  `pla goo` for ELEGOO PLA. Display physical rolls in slot, material, material
+  name, profile, remaining weight and ID order. Keep the UUID as identity.

@@ -9,6 +9,8 @@
 #include <cctype>
 #include <cstddef>
 #include "libslic3r/Preset.hpp"
+#include "libslic3r/FilamentSearch.hpp"
+#include "libslic3r/HaMaterialCatalog.hpp"
 #include "libslic3r/Config.hpp"
 #include <map>
 #include <iterator>
@@ -899,6 +901,33 @@ PlaterPresetComboBox::PlaterPresetComboBox(wxWindow *parent, Preset::Type preset
     PresetComboBox(parent, preset_type, wxSize(25 * wxGetApp().em_unit(), 30 * wxGetApp().em_unit() / 10))
 {
     GetDropDown().SetUseContentWidth(true,true);
+    if (m_type == Preset::TYPE_FILAMENT) {
+        GetDropDown().EnableSearch(_L("Search"), _L("No matching items..."), [this](const wxString &query) {
+            FilamentSearch search(query.Lower().ToStdWstring());
+            std::vector<int> results;
+            std::unordered_set<std::string> seen;
+            for (int i = 0; i < int(GetCount()); ++i) {
+                const auto marker = reinterpret_cast<Marker>(GetClientData(i));
+                if (marker >= LABEL_ITEM_DISABLED && marker < LABEL_ITEM_MAX)
+                    continue;
+                wxString text = GetString(i);
+                wxString uuid;
+                const auto roll = m_ha_roll_items.find(i);
+                if (roll != m_ha_roll_items.end()) {
+                    // Mounted rolls also appear in Inventory. Keep the first row for each UUID.
+                    if (!seen.insert(roll->second).second)
+                        continue;
+                    text = text.BeforeLast('|');
+                    uuid = from_u8(roll->second);
+                } else {
+                    text += " " + GetItemAlias(i);
+                }
+                if (search.matches(text.Lower().ToStdWstring(), uuid.Lower().ToStdWstring()))
+                    results.push_back(i);
+            }
+            return results;
+        });
+    }
     const auto refresh_ha = [this]() {
         if (m_type == Preset::TYPE_FILAMENT && HaMaterialProvider::enabled() && !is_drop_down()) {
             HaMaterialProvider::complete_refresh(*wxGetApp().preset_bundle);
@@ -1222,8 +1251,19 @@ wxString PlaterPresetComboBox::get_preset_name(const Preset& preset)
     return from_u8(preset.label(false));
 }
 
-// Only the compatible presets are shown.
-// If an incompatible preset is selected, it is shown as well.
+static wxString ha_roll_label(const HaMaterialCatalog::Roll &row, const wxString &profile)
+{
+    const auto &a = row.assignment;
+    const auto name = a.manufacturer.empty() || boost::icontains(a.product, a.manufacturer) ?
+        a.product : a.manufacturer + " " + a.product;
+    const wxString slot = a.slot.empty() ? _L("Not mounted") : from_u8(a.slot);
+    auto compact = profile.BeforeFirst('@').Trim();
+    if (compact.empty())
+        compact = profile.empty() ? wxString("-") : profile;
+    return slot + " | " + from_u8(a.material_type) + " | " + from_u8(name) + " | " + compact +
+           wxString::Format(" | %.1f g | ", row.remaining_mg / 1000.0) + from_u8(a.spool_uuid.substr(0, 8));
+}
+
 void PlaterPresetComboBox::add_ha_rolls(const std::string &selected)
 {
     if (m_type != Preset::TYPE_FILAMENT || !HaMaterialProvider::enabled()) return;
@@ -1243,12 +1283,9 @@ void PlaterPresetComboBox::add_ha_rolls(const std::string &selected)
             const bool has_remote_profile = !a.material_profile.is_null();
             const auto profile_name = preset ? preset->name : has_remote_profile ?
                 HaMaterialProvider::profile_name(a) : std::string();
-            const wxString slot = a.slot.empty() ? _L("Not mounted") : from_u8(a.slot);
-            const auto roll_name = a.manufacturer.empty() || boost::icontains(a.product, a.manufacturer) ?
-                a.product : a.manufacturer + " " + a.product;
-            const wxString label = (inventory ? wxString() : slot + " - ") + from_u8(roll_name) +
-                " | " + from_u8(a.material_type) + wxString::Format(" | %.1f g", row.remaining_mg / 1000.0) +
-                (inventory ? " | " + slot : wxString()) + " | " + from_u8(a.spool_uuid.substr(0, 8));
+            // The assignment contains the readable variant name. The alias below is an internal key.
+            const auto display_profile = from_u8(has_remote_profile || !preset ? a.material_preset : profile_name);
+            const wxString label = ha_roll_label(row, display_profile);
             const auto rainbow = a.rainbow_preview ? load_rainbow_filament_preview(*a.rainbow_preview) : std::nullopt;
             const auto *gradient = rainbow ?
                 get_extruder_color_icon(rainbow->colors, true, {}, FromDIP(18), FromDIP(14)) : nullptr;
@@ -1263,10 +1300,10 @@ void PlaterPresetComboBox::add_ha_rolls(const std::string &selected)
                     validate_selection(true);
             }
             const auto color_description = rainbow ? _L("Rainbow filament preview") : from_u8(a.color);
-            SetItemTooltip(index, from_u8(a.manufacturer + " / " + a.product) + "\n" + color_description +
+            SetItemTooltip(index, label + "\n" + color_description +
                 "\n" + from_u8(a.spool_uuid) + "\n" +
-                (preset ? from_u8(profile_name) : has_remote_profile ?
-                    from_u8(profile_name) + "\n" + _L("Download and check compatibility when selected") :
+                (preset ? display_profile : has_remote_profile ?
+                    display_profile + "\n" + _L("Download and check compatibility when selected") :
                     _L("Choose a compatible filament profile when selected")));
         };
         for (const auto &slot : data.at("slots")) {
@@ -1685,13 +1722,9 @@ void PlaterPresetComboBox::update()
                     const auto found = std::find_if(rolls.begin(), rolls.end(), [&](const auto &r) { return r.assignment.spool_uuid == binding.spool_uuid; });
                     if (found != rolls.end()) {
                         const auto &roll = found->assignment;
-                        const auto slot = roll.slot.empty() ? _L("Inventory") : from_u8(roll.slot);
-                        // Keep the effective project profile visible, including local
-                        // overrides, instead of replacing it with only the physical roll.
-                        auto compact_profile = project_profile.BeforeFirst('@').Trim();
-                        if (compact_profile.IsEmpty()) compact_profile = project_profile;
-                        SetTextLabel(compact_profile + " | " + slot + " - " + from_u8(roll.product));
-                        tooltip = from_u8(roll.product + "\n" + binding.spool_uuid + "\n") +
+                        const auto label = ha_roll_label(*found, project_profile);
+                        SetTextLabel(label);
+                        tooltip = label + "\n" + from_u8(binding.spool_uuid + "\n") +
                             _L("Project profile: ") + project_profile +
                             "\n" + _L("Profile edits stay in this project until explicitly synchronized.");
                         ShowBadge(!roll.slot.empty());

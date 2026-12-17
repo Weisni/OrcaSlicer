@@ -1,5 +1,9 @@
 #include "DropDown.hpp"
 #include "Label.hpp"
+#include "TextInput.hpp"
+#include <wx/textctrl.h>
+#include <wx/string.h>
+#include <functional>
 
 #include <cassert>
 #include <algorithm>
@@ -95,6 +99,11 @@ void DropDown::Create(wxWindow *parent, long style)
 void DropDown::Invalidate(bool clear)
 {
     if (clear) {
+        if (filtering) {
+            search->GetTextCtrl()->ChangeValue(wxEmptyString);
+            matches.clear();
+            filtering = false;
+        }
         selection = hover_item = -1;
         offset = wxPoint();
     }
@@ -174,6 +183,76 @@ void DropDown::SetUseContentWidth(bool use, bool limit_max_content_width)
 
 void DropDown::SetAlignIcon(bool align) { align_icon = align; }
 
+void DropDown::EnableSearch(const wxString &hint, const wxString &empty_label,
+                            std::function<std::vector<int>(const wxString &)> find_rows)
+{
+    filter = std::move(find_rows);
+    no_matches = empty_label;
+    search = new TextInput(this, "", "", "search");
+    auto *input = search->GetTextCtrl();
+    input->SetHint(hint);
+    input->Bind(wxEVT_TEXT, [this](wxCommandEvent &) { updateSearch(); });
+    input->Bind(wxEVT_KEY_DOWN, &DropDown::searchKey, this);
+    need_sync = true;
+}
+
+int DropDown::searchHeight() const
+{
+    return search ? std::max(rowSize.y, FromDIP(34)) : 0;
+}
+
+void DropDown::updateSearch()
+{
+    if (!IsShown())
+        return;
+    if (subDropDown) {
+        subDropDown->group.clear();
+        if (subDropDown->IsShown())
+            subDropDown->Dismiss();
+    }
+    const auto query = search->GetTextCtrl()->GetValue().Trim().Trim(false);
+    filtering = !query.empty();
+    matches.clear();
+    if (filtering) {
+        // Only the view changes. Selection, actions and tooltips still use original item indices.
+        matches = filter(query);
+        count = matches.size();
+        const int rows = std::max(1, int(count));
+        SetSize(GetSize().x, std::min(unfiltered_height, searchHeight() + rowSize.y * rows));
+    } else {
+        need_sync = true;
+        messureSize();
+        SetSize(GetSize().x, unfiltered_height);
+    }
+    offset = wxPoint();
+    hover_item = filtering && count ? 0 : -1;
+    UnsetToolTip();
+    Refresh();
+}
+
+void DropDown::searchKey(wxKeyEvent &event)
+{
+    const int key = event.GetKeyCode();
+    if (key == WXK_ESCAPE) {
+        DismissAndNotify();
+    } else if (filtering && (key == WXK_RETURN || key == WXK_NUMPAD_ENTER)) {
+        if (hoverIndex() >= 0) {
+            sendDropDownEvent();
+            if (IsShown())
+                DismissAndNotify();
+        }
+    } else if (filtering && (key == WXK_DOWN || key == WXK_UP)) {
+        if (count == 0)
+            return;
+        hover_item = std::clamp(hover_item + (key == WXK_DOWN ? 1 : -1), 0, int(count) - 1);
+        const int top = rowSize.y * hover_item;
+        offset.y = std::clamp(offset.y, -top, std::max(-top, GetSize().y - searchHeight() - top - rowSize.y));
+        Refresh();
+    } else {
+        event.Skip();
+    }
+}
+
 void DropDown::Rescale()
 {
     need_sync = true;
@@ -207,6 +286,13 @@ void DropDown::Popup(wxWindow *focus)
             gtk_window_set_transient_for(GTK_WINDOW(m_widget), transient_parent);
     }
 #endif
+    if (search) {
+        hover_item = -1;
+        unfiltered_height = GetSize().y;
+        const int pad = FromDIP(2);
+        search->SetSize(pad, pad, GetSize().x - 2 * pad, searchHeight() - 2 * pad);
+        focus = search->GetTextCtrl();
+    }
     PopupWindow::Popup(focus);
 }
 
@@ -324,6 +410,20 @@ void DropDown::render(wxDC &dc)
     else
         dc.DrawRoundedRectangle(0, 0, size.x, size.y, radius);
 
+    if (search) {
+        dc.SetDeviceOrigin(0, searchHeight());
+        size.y -= searchHeight();
+        dc.SetClippingRegion(0, 0, size.x, size.y);
+        if (filtering && matches.empty()) {
+            dc.SetFont(GetFont());
+            dc.SetTextForeground(text_color.colorForStates(states));
+            dc.DrawLabel(no_matches, wxRect(0, 0, size.x, size.y), wxALIGN_CENTER);
+            return;
+        }
+        if (filtering && hover_item >= 0)
+            states |= StateColor::Hovered;
+    }
+
     int selected_item = selectedItem();
     int hover_index   = hoverIndex();
 
@@ -393,13 +493,15 @@ void DropDown::render(wxDC &dc)
     std::set<wxString> groups;
     // draw texts & icons
     int index = 0;
-    for (int i = 0; i < items.size(); ++i) {
+    const int end = filtering ? int(matches.size()) : int(items.size());
+    for (int row = 0; row < end; ++row) {
+        const int i = filtering ? matches[row] : row;
         auto &item = items[i];
         int states2 = states;
         if ((item.style & DD_ITEM_STYLE_DISABLED) != 0)
             states2 &= ~StateColor::Enabled;
         // Skip by group
-        if (group.IsEmpty()) {
+        if (!filtering && group.IsEmpty()) {
             if (!item.group_key.IsEmpty()) {
                 if (groups.find(item.group_key) != groups.end())
                     continue;
@@ -417,7 +519,7 @@ void DropDown::render(wxDC &dc)
                 }
             }
         } else {
-            if (item.group_key != group)
+            if (!filtering && item.group_key != group)
                 continue;
         }
         bool is_hover = index == hover_item;
@@ -450,7 +552,7 @@ void DropDown::render(wxDC &dc)
             pt.x += size2.x + 5;
             pt.y = rcContent.y;
         }
-        auto text = group.IsEmpty()
+        auto text = !filtering && group.IsEmpty()
                         ? (item.group_key.IsEmpty() ? item.text : item.group_label)
                         : item.text;
         if (item.action_icon.IsOk()) {
@@ -479,7 +581,7 @@ void DropDown::render(wxDC &dc)
             const int text_states = (item.style & DD_ITEM_STYLE_DIMMED) ? (states2 & ~StateColor::Enabled) : states2;
             dc.SetTextForeground(text_color.colorForStates(text_states));
             dc.DrawText(text, pt);
-            if (group.IsEmpty() && !item.group_key.IsEmpty()) {
+            if (!filtering && group.IsEmpty() && !item.group_key.IsEmpty()) {
                 auto szBmp = arrow_bitmap.GetBmpSize();
                 pt.x = rcContent.GetRight() - szBmp.x - 5;
                 pt.y = rcContent.y + (rcContent.height - szBmp.y) / 2;
@@ -494,6 +596,8 @@ int DropDown::hoverIndex()
 {
     if (hover_item < 0)
         return -1;
+    if (filtering)
+        return hover_item < int(matches.size()) ? matches[hover_item] : -1;
     // BUG FIX: Can't take the shortcut if subDropDown exists (which means there are groups)
     // because we need to detect group headers which return negative indices
     if (count == items.size() && subDropDown == nullptr)
@@ -524,6 +628,10 @@ int DropDown::selectedItem()
 {
     if (selection < 0)
         return -1;
+    if (filtering) {
+        const auto it = std::find(matches.begin(), matches.end(), selection);
+        return it == matches.end() ? -1 : int(it - matches.begin());
+    }
     // BUG FIX: Can't take the shortcut if subDropDown exists (which means there are groups)
     // because the visual position differs from the actual item index when groups are shown
     if (count == items.size() && subDropDown == nullptr)
@@ -631,6 +739,7 @@ void DropDown::messureSize()
     }
     szContent.y *= std::min((size_t) 15, std::max(count, (size_t) 1));
     szContent.y += items.size() > 15 ? rowSize.y / 2 : 0;
+    szContent.y += searchHeight();
     wxWindow::SetSize(szContent);
 #ifdef __WXGTK__
     // Gtk has a wrapper window for popup widget
@@ -719,7 +828,7 @@ void DropDown::autoPosition()
         pos = mainDropDown->ClientToScreen(wxPoint(0, 0));
         off = mainDropDown->GetSize();
         pos.x += 6;
-        pos.y += mainDropDown->hover_item * rowSize.y + rowSize.y + mainDropDown->offset.y;
+        pos.y += mainDropDown->searchHeight() + mainDropDown->hover_item * rowSize.y + rowSize.y + mainDropDown->offset.y;
         off.x -= 12;
         off.y = -rowSize.y;
     } else {
@@ -736,6 +845,7 @@ void DropDown::autoPosition()
         size = rowSize;
         size.y *= std::min((size_t) 15, count);
         size.y += count > 15 ? rowSize.y / 2 : 0;
+        size.y += searchHeight();
         if (size != GetSize()) {
             wxWindow::SetSize(size);
             offset = wxPoint();
@@ -753,10 +863,12 @@ void DropDown::autoPosition()
             size.y = available_height;
             wxWindow::SetSize(size);
             if (selection >= 0) {
-                if (offset.y + rowSize.y * (selection + 1) > size.y)
-                    offset.y = size.y - rowSize.y * (selection + 1);
-                else if (offset.y + rowSize.y * selection < 0)
-                    offset.y = -rowSize.y * selection;
+                size.y -= searchHeight();
+                const int selected = search ? selectedItem() : selection;
+                if (selected >= 0 && offset.y + rowSize.y * (selected + 1) > size.y)
+                    offset.y = size.y - rowSize.y * (selected + 1);
+                else if (selected >= 0 && offset.y + rowSize.y * selected < 0)
+                    offset.y = -rowSize.y * selected;
             }
         }
     }
@@ -767,10 +879,15 @@ void DropDown::mouseDown(wxMouseEvent& event)
     // Receivce unexcepted LEFT_DOWN on Mac after OnDismiss
     if (!IsShown())
         return;
+    if (search && event.GetY() < searchHeight()) {
+        search->GetTextCtrl()->SetFocus();
+        return;
+    }
     // force calc hover item again
     mouseMove(event);
     pressedDown = true;
-    CaptureMouse();
+    if (!HasCapture())
+        CaptureMouse();
     dragStart   = event.GetPosition();
 }
 
@@ -804,8 +921,8 @@ void DropDown::mouseReleased(wxMouseEvent& event)
 
 void DropDown::mouseCaptureLost(wxMouseCaptureLostEvent &event)
 {
-    wxMouseEvent evt;
-    mouseReleased(evt);
+    pressedDown = false;
+    dragStart = wxPoint();
 }
 
 void DropDown::mouseMove(wxMouseEvent &event)
@@ -826,11 +943,9 @@ void DropDown::mouseMove(wxMouseEvent &event)
     if (pressedDown) {
         wxPoint pt2 = offset + pt - dragStart;
         wxSize  size = GetSize();
+        size.y -= searchHeight();
         dragStart    = pt;
-        if (pt2.y > 0)
-            pt2.y = 0;
-        else if (pt2.y + rowSize.y * int(count) < size.y)
-            pt2.y = size.y - rowSize.y * int(count);
+        pt2.y = std::clamp(pt2.y, std::min(0, size.y - rowSize.y * int(count)), 0);
         if (pt2.y != offset.y) {
             offset = pt2;
             hover_item = -1; // moved
@@ -839,7 +954,7 @@ void DropDown::mouseMove(wxMouseEvent &event)
         }
     }
     if (!pressedDown || hover_item >= 0) {
-        int hover = (pt.y - offset.y) / rowSize.y;
+        int hover = pt.y < searchHeight() ? -1 : (pt.y - searchHeight() - offset.y) / rowSize.y;
         if (hover >= (int) count) hover = -1;
         if (hover == hover_item) return;
         hover_item = hover;
@@ -863,8 +978,11 @@ void DropDown::mouseMove(wxMouseEvent &event)
         } else if (index >= 0) {
             if (subDropDown) {
                 subDropDown->group.clear();
-                if (subDropDown->IsShown())
+                if (subDropDown->IsShown()) {
                     subDropDown->Dismiss();
+                    if (search)
+                        search->GetTextCtrl()->SetFocus();
+                }
             }
             SetToolTip(items[index].tip);
         }
@@ -876,17 +994,15 @@ void DropDown::mouseWheelMoved(wxMouseEvent &event)
 {
     auto delta = event.GetWheelRotation();
     wxSize  size  = GetSize();
+    size.y -= searchHeight();
     wxPoint pt2   = offset + wxPoint{0, delta};
-    if (pt2.y > 0)
-        pt2.y = 0;
-    else if (pt2.y + rowSize.y * int(count) < size.y)
-        pt2.y = size.y - rowSize.y * int(count);
+    pt2.y = std::clamp(pt2.y, std::min(0, size.y - rowSize.y * int(count)), 0);
     if (pt2.y != offset.y) {
         offset = pt2;
     } else {
         return;
     }
-    int hover = (event.GetPosition().y - offset.y) / rowSize.y;
+    int hover = event.GetY() < searchHeight() ? -1 : (event.GetY() - searchHeight() - offset.y) / rowSize.y;
     if (hover >= (int) count) hover = -1;
     if (hover != hover_item) {
         hover_item = hover;
@@ -953,6 +1069,13 @@ void DropDown::OnDismiss()
     }
     if (subDropDown && subDropDown->IsShown())
         return;
+    if (search) {
+        search->GetTextCtrl()->ChangeValue(wxEmptyString);
+        matches.clear();
+        filtering = false;
+        need_sync = true;
+        offset = wxPoint();
+    }
     dismissTime = boost::posix_time::microsec_clock::universal_time();
     hover_item  = -1;
     wxCommandEvent e(EVT_DISMISS);

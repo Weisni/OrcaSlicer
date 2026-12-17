@@ -74,6 +74,20 @@ separate maintainers and release channels.
 
 ## Development progress and open tasks
 
+### QuackSlicer 2.5.34
+
+See the [filament search guide and release notes](docs/releases/2.5.34.md).
+
+- [x] Filter the open filament dropdown by multiple partial words and tolerate
+  typos in longer words. Keep the original groups when the search is empty.
+- [x] Display the slot, material, material name, profile, remaining weight and
+  short ID together. Deduplicate mounted rolls by UUID while searching.
+- [x] Check mixed-case partial search and keyboard selection in an isolated
+  Windows P2S 0.8 mm High Flow profile. With synthetic inventory, verify that
+  Enter and mouse clicks return the intended distinct rows for identical names.
+- [ ] Check the six fields with a live Home Assistant inventory at additional
+  display scales. The local UI checks used synthetic rolls.
+
 ### QuackSlicer 2.5.31
 
 See the [2.5.31 release notes](docs/releases/2.5.31.md).
