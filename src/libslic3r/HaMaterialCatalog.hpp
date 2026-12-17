@@ -6,6 +6,7 @@ namespace Slic3r::HaMaterialCatalog {
 struct Roll {
     HaMaterialSource::Assignment assignment;
     int64_t remaining_mg = 0;
+    int64_t nominal_mg = 0;
 };
 inline std::vector<Roll> available(const nlohmann::json &snapshot)
 {
@@ -27,6 +28,9 @@ inline std::vector<Roll> available(const nlohmann::json &snapshot)
             result.push_back({HaMaterialSource::assignment_from_spool(
                 spool, "", snapshot.at("revision").get<int>(), rainbow_supported), remaining});
         }
+        const auto capacity = spool.find("nominal_mg");
+        if (capacity != spool.end() && capacity->is_number_integer() && *capacity > 0)
+            result.back().nominal_mg = capacity->get<int64_t>();
     }
     std::sort(result.begin(), result.end(), [](const auto &a, const auto &b) {
         const auto &x = a.assignment, &y = b.assignment;

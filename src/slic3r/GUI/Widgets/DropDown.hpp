@@ -35,6 +35,7 @@ wxDECLARE_EVENT(EVT_DROPDOWN_ITEM_ACTION, wxCommandEvent);
 class DropDown : public PopupWindow
 {
 public:
+    struct SearchResult { int index; wxString label; };
     struct Item
     {
         wxString text;
@@ -61,8 +62,9 @@ private:
 
     TextInput *search = nullptr;
     wxString no_matches;
-    std::function<std::vector<int>(const wxString &)> filter;
-    std::vector<int> matches;
+    std::function<std::vector<SearchResult>(const wxString &)> filter;
+    std::vector<SearchResult> matches;
+    std::vector<wxWindow *> search_actions;
     bool filtering = false;
     int unfiltered_height = 0;
     int searchHeight() const;
@@ -128,7 +130,10 @@ public:
 
     void SetAlignIcon(bool align);
     void EnableSearch(const wxString &hint, const wxString &empty_label,
-                      std::function<std::vector<int>(const wxString &)> find_rows);
+                      std::function<std::vector<SearchResult>(const wxString &)> find_rows);
+    void AddSearchAction(wxWindow *action);
+    wxString SearchValue() const;
+    void SetSearchValue(const wxString &value);
 
 public:
     void Rescale();

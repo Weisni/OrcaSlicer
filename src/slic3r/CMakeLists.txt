@@ -483,6 +483,8 @@ set(SLIC3R_GUI_SOURCES
     GUI/PresetBundleDialog.hpp
     GUI/ExportPresetBundleDialog.cpp
     GUI/ExportPresetBundleDialog.hpp
+    GUI/FilamentSearchDialog.cpp
+    GUI/FilamentSearchDialog.hpp
     GUI/PresetComboBoxes.cpp
     GUI/PresetComboBoxes.hpp
     GUI/PresetHints.cpp

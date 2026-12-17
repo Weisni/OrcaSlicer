@@ -184,7 +184,7 @@ void DropDown::SetUseContentWidth(bool use, bool limit_max_content_width)
 void DropDown::SetAlignIcon(bool align) { align_icon = align; }
 
 void DropDown::EnableSearch(const wxString &hint, const wxString &empty_label,
-                            std::function<std::vector<int>(const wxString &)> find_rows)
+                            std::function<std::vector<SearchResult>(const wxString &)> find_rows)
 {
     filter = std::move(find_rows);
     no_matches = empty_label;
@@ -194,6 +194,25 @@ void DropDown::EnableSearch(const wxString &hint, const wxString &empty_label,
     input->Bind(wxEVT_TEXT, [this](wxCommandEvent &) { updateSearch(); });
     input->Bind(wxEVT_KEY_DOWN, &DropDown::searchKey, this);
     need_sync = true;
+}
+
+void DropDown::AddSearchAction(wxWindow *action)
+{
+    search_actions.push_back(action);
+}
+
+wxString DropDown::SearchValue() const
+{
+    return search->GetTextCtrl()->GetValue();
+}
+
+void DropDown::SetSearchValue(const wxString &value)
+{
+    auto *input = search->GetTextCtrl();
+    input->ChangeValue(value);
+    input->SetInsertionPointEnd();
+    input->SetFocus();
+    updateSearch();
 }
 
 int DropDown::searchHeight() const
@@ -290,7 +309,14 @@ void DropDown::Popup(wxWindow *focus)
         hover_item = -1;
         unfiltered_height = GetSize().y;
         const int pad = FromDIP(2);
-        search->SetSize(pad, pad, GetSize().x - 2 * pad, searchHeight() - 2 * pad);
+        int right = GetSize().x - pad;
+        for (auto it = search_actions.rbegin(); it != search_actions.rend(); ++it) {
+            const int width = (*it)->GetMinSize().x;
+            right -= width;
+            (*it)->SetSize(right, pad, width, searchHeight() - 2 * pad);
+            right -= pad;
+        }
+        search->SetSize(pad, pad, std::max(1, right - pad), searchHeight() - 2 * pad);
         focus = search->GetTextCtrl();
     }
     PopupWindow::Popup(focus);
@@ -495,7 +521,7 @@ void DropDown::render(wxDC &dc)
     int index = 0;
     const int end = filtering ? int(matches.size()) : int(items.size());
     for (int row = 0; row < end; ++row) {
-        const int i = filtering ? matches[row] : row;
+        const int i = filtering ? matches[row].index : row;
         auto &item = items[i];
         int states2 = states;
         if ((item.style & DD_ITEM_STYLE_DISABLED) != 0)
@@ -552,9 +578,8 @@ void DropDown::render(wxDC &dc)
             pt.x += size2.x + 5;
             pt.y = rcContent.y;
         }
-        auto text = !filtering && group.IsEmpty()
-                        ? (item.group_key.IsEmpty() ? item.text : item.group_label)
-                        : item.text;
+        auto text = filtering ? matches[row].label :
+                    group.empty() && !item.group_key.empty() ? item.group_label : item.text;
         if (item.action_icon.IsOk()) {
             auto action_size = GetBmpSize(item.action_icon);
             wxPoint action_pt(action_column.second - action_size.x - FromDIP(8),
@@ -571,7 +596,7 @@ void DropDown::render(wxDC &dc)
                 } else {
                     if (is_hover && item.tip.IsEmpty())
                         SetToolTip(text);
-                    text = wxControl::Ellipsize(text, dc, wxELLIPSIZE_END, max_text_width);
+                    text = wxControl::Ellipsize(text, dc, filtering ? wxELLIPSIZE_MIDDLE : wxELLIPSIZE_END, max_text_width);
                 }
             }
             pt.y += (rcContent.height - textSize.y) / 2;
@@ -597,7 +622,7 @@ int DropDown::hoverIndex()
     if (hover_item < 0)
         return -1;
     if (filtering)
-        return hover_item < int(matches.size()) ? matches[hover_item] : -1;
+        return hover_item < int(matches.size()) ? matches[hover_item].index : -1;
     // BUG FIX: Can't take the shortcut if subDropDown exists (which means there are groups)
     // because we need to detect group headers which return negative indices
     if (count == items.size() && subDropDown == nullptr)
@@ -629,7 +654,7 @@ int DropDown::selectedItem()
     if (selection < 0)
         return -1;
     if (filtering) {
-        const auto it = std::find(matches.begin(), matches.end(), selection);
+        const auto it = std::find_if(matches.begin(), matches.end(), [this](const SearchResult &m) { return m.index == selection; });
         return it == matches.end() ? -1 : int(it - matches.begin());
     }
     // BUG FIX: Can't take the shortcut if subDropDown exists (which means there are groups)
@@ -736,6 +761,15 @@ void DropDown::messureSize()
             rowSize.x = 2 * parent_size.x;
             szContent = rowSize;
         }
+    }
+    if (search) {
+        // The flattened view can include long inventory names and a color distance.
+        const int available = wxDisplay(GetParent()).GetClientArea().width - FromDIP(24);
+        int minimum = FromDIP(200);
+        for (auto *action : search_actions)
+            minimum += action->GetMinSize().x + FromDIP(2);
+        const int preferred = std::max(szContent.x, FromDIP(810));
+        rowSize.x = szContent.x = std::max(minimum, std::min(preferred, available));
     }
     szContent.y *= std::min((size_t) 15, std::max(count, (size_t) 1));
     szContent.y += items.size() > 15 ? rowSize.y / 2 : 0;

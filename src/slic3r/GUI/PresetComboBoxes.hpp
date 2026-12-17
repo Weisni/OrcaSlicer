@@ -17,6 +17,7 @@
 #include <wx/clrpicker.h>
 
 #include "libslic3r/Preset.hpp"
+#include "libslic3r/FilamentPicker.hpp"
 #include "wxExtensions.hpp"
 #include "BitmapComboBox.hpp"
 #include "Widgets/ComboBox.hpp"
@@ -115,6 +116,7 @@ public:
     virtual void OnSelect(wxCommandEvent& evt);
 
 protected:
+    std::vector<FilamentPicker::Row> m_picker_rows;
     typedef std::size_t Marker;
     std::function<void(int)>    on_selection_changed { nullptr };
 
@@ -227,6 +229,8 @@ private:
     // BBS
     wxColor m_color;
     std::map<int, std::string> m_ha_roll_items;
+    void configure_filament_search();
+    void show_filament_filters(bool pick_color);
     void add_ha_rolls(const std::string &selected);
     bool    m_sync_badge{false};
 };

@@ -185,3 +185,8 @@ Source: user instructions and the root `AGENTS.md`, recorded 2026-09-24.
   types. Preserve partial and fuzzy matching, including `goo` for ELEGOO and
   `pla goo` for ELEGOO PLA. Display physical rolls in slot, material, material
   name, profile, remaining weight and ID order. Keep the UUID as identity.
+
+- Keep filament search independent of user-defined roll label templates.
+  Preserve configurable list and selection formats, remaining weight and
+  short ID in the default, and show closest known colors first when a target
+  color is given. Validate with isolated data before a user preview.

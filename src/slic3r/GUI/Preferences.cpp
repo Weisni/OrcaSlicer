@@ -1,4 +1,5 @@
 #include "Preferences.hpp"
+#include "FilamentSearchDialog.hpp"
 #include "CloudProvider.hpp"
 #include "OptionsGroup.hpp"
 #include "GUI_App.hpp"
@@ -1802,6 +1803,10 @@ void PreferencesDialog::create_items()
     auto item_filament_preset_grouping = create_item_combobox(_L("Group user filament presets"), _L("Group user filament presets based on selection"),
         "group_filament_presets", {_L("All"), _L("None"), _L("By type"), _L("By vendor")}, [](wxString value) {wxGetApp().plater()->sidebar().update_presets(Preset::TYPE_FILAMENT);});
     g_sizer->Add(item_filament_preset_grouping);
+    g_sizer->Add(create_item_button(_L("Filament display"), _L("Edit"), "", _L("Customize the roll list and selected filament."), [this]() {
+        if (edit_filament_formats(this))
+            wxGetApp().plater()->sidebar().update_presets(Preset::TYPE_FILAMENT);
+    }), 0, wxEXPAND);
 
     // prevent burst calling on keyboard / spin events
     m_filament_height_timer.Bind(wxEVT_TIMER, [this](wxTimerEvent&) {

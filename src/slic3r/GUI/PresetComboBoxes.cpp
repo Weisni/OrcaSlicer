@@ -9,8 +9,14 @@
 #include <cctype>
 #include <cstddef>
 #include "libslic3r/Preset.hpp"
-#include "libslic3r/FilamentSearch.hpp"
+#include "FilamentSearchDialog.hpp"
+#include "libslic3r/FilamentPicker.hpp"
+#include "Widgets/Button.hpp"
+#include "Widgets/DropDown.hpp"
+#include <wx/weakref.h>
 #include "libslic3r/HaMaterialCatalog.hpp"
+#include "libslic3r/HaMaterialProfilePayload.hpp"
+#include "libslic3r/HaMaterialSource.hpp"
 #include "libslic3r/Config.hpp"
 #include <map>
 #include <iterator>
@@ -582,6 +588,7 @@ int PresetComboBox::selected_connected_printer() const
 bool PresetComboBox::add_ams_filaments(std::string selected, bool alias_name)
 {
     if (HaMaterialProvider::enabled()) return false;
+    m_picker_rows.clear();
     bool selected_in_ams      = false;
     bool is_bbl_vendor_preset = m_preset_bundle->is_bbl_vendor();
     if (is_bbl_vendor_preset && !m_preset_bundle->filament_ams_list.empty()) {
@@ -647,6 +654,20 @@ bool PresetComboBox::add_ams_filaments(std::string selected, bool alias_name)
             wxBitmap bmp(*get_extruder_color_icon(color, name, icon_width, 16));
             auto text = get_preset_name(*iter);
             int      item_id = Append(text, bmp.ConvertToImage(), &m_first_ams_filament + entry.first);
+            auto &row = m_picker_rows.emplace_back();
+            row.index = item_id;
+            row.slot = from_u8(name).ToStdWstring();
+            row.material = from_u8(tray.opt_string("filament_type", 0u)).ToStdWstring();
+            row.name = text.ToStdWstring();
+            row.manufacturer = from_u8(iter->config.opt_string("filament_vendor", 0u)).ToStdWstring();
+            row.profile = from_u8(iter->name).ToStdWstring();
+            row.assigned = row.compatible = true;
+            row.color = from_u8(color).ToStdWstring().substr(0, 7);
+            for (const auto &part : multi_color) {
+                std::istringstream stream(part);
+                for (std::string value; stream >> value;)
+                    row.palette.push_back(from_u8(value).ToStdWstring().substr(0, 7));
+            }
             SetFlag(GetCount() - 1, (int) FilamentAMSType::FROM_AMS);
             if (text == selected) {
                 DynamicPrintConfig *cfg    = &wxGetApp().preset_bundle->project_config;
@@ -901,33 +922,8 @@ PlaterPresetComboBox::PlaterPresetComboBox(wxWindow *parent, Preset::Type preset
     PresetComboBox(parent, preset_type, wxSize(25 * wxGetApp().em_unit(), 30 * wxGetApp().em_unit() / 10))
 {
     GetDropDown().SetUseContentWidth(true,true);
-    if (m_type == Preset::TYPE_FILAMENT) {
-        GetDropDown().EnableSearch(_L("Search"), _L("No matching items..."), [this](const wxString &query) {
-            FilamentSearch search(query.Lower().ToStdWstring());
-            std::vector<int> results;
-            std::unordered_set<std::string> seen;
-            for (int i = 0; i < int(GetCount()); ++i) {
-                const auto marker = reinterpret_cast<Marker>(GetClientData(i));
-                if (marker >= LABEL_ITEM_DISABLED && marker < LABEL_ITEM_MAX)
-                    continue;
-                wxString text = GetString(i);
-                wxString uuid;
-                const auto roll = m_ha_roll_items.find(i);
-                if (roll != m_ha_roll_items.end()) {
-                    // Mounted rolls also appear in Inventory. Keep the first row for each UUID.
-                    if (!seen.insert(roll->second).second)
-                        continue;
-                    text = text.BeforeLast('|');
-                    uuid = from_u8(roll->second);
-                } else {
-                    text += " " + GetItemAlias(i);
-                }
-                if (search.matches(text.Lower().ToStdWstring(), uuid.Lower().ToStdWstring()))
-                    results.push_back(i);
-            }
-            return results;
-        });
-    }
+    if (m_type == Preset::TYPE_FILAMENT)
+        configure_filament_search();
     const auto refresh_ha = [this]() {
         if (m_type == Preset::TYPE_FILAMENT && HaMaterialProvider::enabled() && !is_drop_down()) {
             HaMaterialProvider::complete_refresh(*wxGetApp().preset_bundle);
@@ -1251,17 +1247,88 @@ wxString PlaterPresetComboBox::get_preset_name(const Preset& preset)
     return from_u8(preset.label(false));
 }
 
-static wxString ha_roll_label(const HaMaterialCatalog::Roll &row, const wxString &profile)
+void PlaterPresetComboBox::configure_filament_search()
+{
+    auto &drop = GetDropDown();
+    drop.EnableSearch(_L("Search") + "  (pla goo, #FF8000, >200g)", _L("No matching items..."), [this](const wxString &input) {
+        auto query = FilamentPicker::parse(input.ToStdWstring());
+        query.words = wxString(query.words).Lower().ToStdWstring();
+        std::vector<DropDown::SearchResult> results;
+        const auto pattern = filament_format(false);
+        const auto labels = filament_labels();
+        for (const auto &match : FilamentPicker::find(m_picker_rows, query)) {
+            // Rows were appended in combo order. Never use a sorted result position for selection.
+            const auto row = std::lower_bound(m_picker_rows.begin(), m_picker_rows.end(), match.index,
+                                              [](const auto &r, int index) { return r.index < index; });
+            wxString label = GetString(match.index);
+            if (!row->uuid.empty())
+                label = FilamentPicker::format(pattern, *row, labels, match.distance);
+            if (row->rainbow && !query.color.empty() && pattern.find(L"[$ColorType]") == std::wstring::npos)
+                label = wxString(labels.rainbow) + " | " + label;
+            if (match.distance && (row->uuid.empty() || pattern.find(L"[$ColorDistance]") == std::wstring::npos))
+                label = wxString(FilamentPicker::format(L"[$ColorDistance]", *row, labels, match.distance)) + " | " + label;
+            results.push_back({match.index, label});
+        }
+        return results;
+    });
+    auto action = [&](const wxString &title, auto handler) {
+        auto *button = new ::Button(&drop, title);
+        button->SetStyle(ButtonStyle::Regular, ButtonType::Compact);
+        button->SetMinSize(wxSize(std::max(FromDIP(60), button->GetTextExtent(title).x + FromDIP(20)), FromDIP(28)));
+        button->Bind(wxEVT_BUTTON, handler);
+        drop.AddSearchAction(button);
+    };
+    action(_L("Color"), [this](wxCommandEvent &) { show_filament_filters(true); });
+    action(_L("Filters"), [this](wxCommandEvent &) { show_filament_filters(false); });
+    action(_L("Display"), [this](wxCommandEvent &) {
+        const auto input = GetDropDown().SearchValue();
+        CloseDropdown();
+        CallAfter([this, input] {
+            wxWeakRef<PlaterPresetComboBox> self(this);
+            if (edit_filament_formats(this))
+                wxGetApp().sidebar().update_presets(Preset::TYPE_FILAMENT);
+            if (self && IsShownOnScreen()) {
+                ForceDropdownOpen();
+                GetDropDown().SetSearchValue(input);
+            }
+        });
+    });
+    action(_L("Clear"), [this](wxCommandEvent &) { GetDropDown().SetSearchValue({}); });
+}
+
+void PlaterPresetComboBox::show_filament_filters(bool pick_color)
+{
+    const auto input = GetDropDown().SearchValue();
+    CloseDropdown();
+    CallAfter([this, input, pick_color] {
+        wxWeakRef<PlaterPresetComboBox> self(this);
+        const auto color = filament_color_picker_value(m_preset_bundle->project_config, m_filament_idx).primary;
+        // A provider refresh can rebuild the list in the modal event loop.
+        const auto rows = m_picker_rows;
+        const auto result = edit_filament_filters(this, input, rows, from_u8(color), pick_color);
+        if (self && IsShownOnScreen()) {
+            ForceDropdownOpen();
+            GetDropDown().SetSearchValue(result.value_or(input));
+        }
+    });
+}
+
+static FilamentPicker::Row picker_roll(const HaMaterialCatalog::Roll &row, const wxString &profile)
 {
     const auto &a = row.assignment;
     const auto name = a.manufacturer.empty() || boost::icontains(a.product, a.manufacturer) ?
         a.product : a.manufacturer + " " + a.product;
-    const wxString slot = a.slot.empty() ? _L("Not mounted") : from_u8(a.slot);
-    auto compact = profile.BeforeFirst('@').Trim();
-    if (compact.empty())
-        compact = profile.empty() ? wxString("-") : profile;
-    return slot + " | " + from_u8(a.material_type) + " | " + from_u8(name) + " | " + compact +
-           wxString::Format(" | %.1f g | ", row.remaining_mg / 1000.0) + from_u8(a.spool_uuid.substr(0, 8));
+    FilamentPicker::Row result;
+    result.name = from_u8(name).ToStdWstring();
+    result.material = from_u8(a.material_type).ToStdWstring();
+    result.manufacturer = from_u8(a.manufacturer).ToStdWstring();
+    result.color = from_u8(a.color).ToStdWstring();
+    result.uuid = from_u8(a.spool_uuid).ToStdWstring();
+    result.slot = from_u8(a.slot).ToStdWstring();
+    result.profile = profile.ToStdWstring();
+    result.remaining_mg = row.remaining_mg;
+    result.nominal_mg = row.nominal_mg;
+    return result;
 }
 
 void PlaterPresetComboBox::add_ha_rolls(const std::string &selected)
@@ -1285,14 +1352,26 @@ void PlaterPresetComboBox::add_ha_rolls(const std::string &selected)
                 HaMaterialProvider::profile_name(a) : std::string();
             // The assignment contains the readable variant name. The alias below is an internal key.
             const auto display_profile = from_u8(has_remote_profile || !preset ? a.material_preset : profile_name);
-            const wxString label = ha_roll_label(row, display_profile);
+            auto item = picker_roll(row, display_profile);
+            // A generic fallback can be usable without being a saved nozzle association.
+            item.assigned = HaMaterialSource::supports_profile_variants(data) ?
+                !HaMaterialSource::variant_profile(a).is_null() : has_remote_profile || !a.material_preset.empty();
+            item.compatible = preset != nullptr && (item.assigned || !has_remote_profile);
             const auto rainbow = a.rainbow_preview ? load_rainbow_filament_preview(*a.rainbow_preview) : std::nullopt;
+            if (rainbow) {
+                item.rainbow = true;
+                for (const auto &color : rainbow->colors)
+                    item.palette.push_back(from_u8(color).ToStdWstring());
+            }
+            const wxString label = FilamentPicker::format(filament_format(false), item, filament_labels());
             const auto *gradient = rainbow ?
                 get_extruder_color_icon(rainbow->colors, true, {}, FromDIP(18), FromDIP(14)) : nullptr;
             const auto icon = gradient ? *gradient : create_scaled_bitmap("filament_green", this, 24, false, a.color);
             const int style = 0;
             const int index = inventory ? Append(label, icon, _L("Inventory"), nullptr, style) : Append(label, icon, style);
             {
+                item.index = index;
+                m_picker_rows.emplace_back(std::move(item));
                 m_ha_roll_items.emplace(index, a.spool_uuid);
                 SetItemAlias(index, from_u8(profile_name));
                 if (!inventory && binding.spool_uuid == a.spool_uuid && binding.source == HaMaterialProvider::endpoint() &&
@@ -1332,6 +1411,7 @@ void PlaterPresetComboBox::update()
     this->Freeze();
     this->Clear();
     m_ha_roll_items.clear();
+    m_picker_rows.clear();
     invalidate_selection();
 
     const Preset* selected_filament_preset = nullptr;
@@ -1370,7 +1450,7 @@ void PlaterPresetComboBox::update()
     std::unordered_set<std::string> system_printer_models;
     std::map<wxString, wxString>   preset_descriptions;
     std::map<wxString, std::string> preset_filament_vendors;
-    std::map<wxString, std::string> preset_filament_types;
+    std::map<wxString, std::string> preset_filament_types, preset_colors;
     std::map<wxString, std::string> preset_aliases; // ORCA
     std::map<wxString, std::string> preset_bundle_ids;
     std::map<wxString, std::string> preset_bundle_names;
@@ -1440,6 +1520,8 @@ void PlaterPresetComboBox::update()
                 preset_filament_vendors[name] = preset.config.option<ConfigOptionStrings>("filament_vendor")->values.at(0);
                 if (preset_filament_vendors[name] == "Bambu Lab")
                     preset_filament_vendors[name] = "Bambu";
+                if (const auto *colors = preset.config.option<ConfigOptionStrings>("default_filament_colour"); colors && !colors->values.empty())
+                    preset_colors[name] = colors->values.front().substr(0, 7);
                 preset_filament_types[name] = preset.config.option<ConfigOptionStrings>("filament_type")->values.at(0);
             //}
         }
@@ -1542,7 +1624,7 @@ void PlaterPresetComboBox::update()
                                                 "Bambu PLA Galaxy", "Bambu PLA Metal", "Bambu PLA Marble", "Bambu PETG-CF", "Bambu PETG Translucent", "Bambu ABS-GF"};
     std::vector<std::string> first_vendors     = {"", "Bambu", "Generic"}; // Empty vendor for non-system presets
     std::vector<std::string> first_types     = {"PLA", "PETG", "ABS", "TPU"};
-    auto  add_presets       = [this, &preset_descriptions, &filament_orders, &preset_filament_vendors, &first_vendors, &preset_filament_types, &preset_aliases, &preset_bundle_ids, &preset_bundle_names, &first_types, &selected_in_ams]
+    auto  add_presets       = [this, &preset_descriptions, &filament_orders, &preset_filament_vendors, &first_vendors, &preset_filament_types, &preset_colors, &preset_aliases, &preset_bundle_ids, &preset_bundle_names, &first_types, &selected_in_ams]
             (std::map<wxString, wxBitmap *> const &presets, wxString const &selected, std::string const &group, wxString const &groupName) {
         if (!presets.empty()) {
             set_label_marker(Append(_L(group), wxNullBitmap, DD_ITEM_STYLE_SPLIT_ITEM));
@@ -1610,6 +1692,18 @@ void PlaterPresetComboBox::update()
                         : Append(from_u8(preset_aliases[it->first]), *it->second, groupName2, nullptr,
                                  unsupported ? DD_ITEM_STYLE_DISABLED : 0);
                     SetItemAlias(index, it->first);
+                    // HA cache keys are implementation details, not independently selectable rolls.
+                    if (m_type == Preset::TYPE_FILAMENT && !unsupported &&
+                        !HaMaterialProfile::is_managed_name(into_u8(it->first))) {
+                        auto &row = m_picker_rows.emplace_back();
+                        row.index = index;
+                        row.material = from_u8(preset_filament_types[it->first]).ToStdWstring();
+                        row.manufacturer = from_u8(preset_filament_vendors[it->first]).ToStdWstring();
+                        row.name = from_u8(preset_aliases[it->first]).ToStdWstring();
+                        row.profile = it->first.ToStdWstring();
+                        row.color = from_u8(preset_colors[it->first]).ToStdWstring();
+                        row.assigned = row.compatible = true;
+                    }
                     if (unsupported)
                         set_label_marker(index, LABEL_ITEM_DISABLED);
                     else if (m_type == Preset::TYPE_PRINTER && group == "System presets" )
@@ -1701,6 +1795,8 @@ void PlaterPresetComboBox::update()
             update_badge_according_flag();
         }
     }
+    for (auto &row : m_picker_rows)
+        row.search_text = wxString(FilamentPicker::search_text(row)).Lower().ToStdWstring();
     Thaw();
     if (m_type == Preset::TYPE_FILAMENT && HaMaterialProvider::enabled()) {
         try {
@@ -1718,11 +1814,12 @@ void PlaterPresetComboBox::update()
                 ShowBadge(false);
                 const auto data = HaMaterialProvider::snapshot();
                 if (!data.is_null()) {
-                    const auto rolls = HaMaterialCatalog::available(data);
-                    const auto found = std::find_if(rolls.begin(), rolls.end(), [&](const auto &r) { return r.assignment.spool_uuid == binding.spool_uuid; });
-                    if (found != rolls.end()) {
-                        const auto &roll = found->assignment;
-                        const auto label = ha_roll_label(*found, project_profile);
+                    const auto uuid = from_u8(binding.spool_uuid).ToStdWstring();
+                    const auto found = std::find_if(m_picker_rows.begin(), m_picker_rows.end(), [&](const auto &r) { return r.uuid == uuid; });
+                    if (found != m_picker_rows.end()) {
+                        auto roll = *found;
+                        roll.profile = project_profile.ToStdWstring();
+                        const wxString label = FilamentPicker::format(filament_format(true), roll, filament_labels());
                         SetTextLabel(label);
                         tooltip = label + "\n" + from_u8(binding.spool_uuid + "\n") +
                             _L("Project profile: ") + project_profile +
