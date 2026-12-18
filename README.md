@@ -74,7 +74,7 @@ separate maintainers and release channels.
 
 ## Development progress and open tasks
 
-### QuackSlicer 2.5.35 local preview
+### QuackSlicer 2.5.35
 
 See the [filament filters and display guide](docs/releases/2.5.35.md).
 
@@ -92,8 +92,10 @@ See the [filament filters and display guide](docs/releases/2.5.35.md).
 - [x] Add complete search recipes to the project from the dropdown or filter
   results. Verify two missing sources, a shared source, duplicate prevention
   and cancellation using an isolated Windows simulator.
-- [ ] Review the final Windows preview with the user before release. Check
-  additional display scales, supported platform builds and release CI.
+- [x] Complete Windows preview review and approve the regular 2.5.35 release.
+  See [Windows release builds](https://github.com/Weisni/OrcaSlicer/actions/workflows/build_all.yml)
+  for packaging, profile slicing and native CI results.
+- [ ] Check additional display scales and non-Windows builds.
 
 ### QuackSlicer 2.5.34
 
