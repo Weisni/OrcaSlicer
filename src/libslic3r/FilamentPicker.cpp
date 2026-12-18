@@ -114,14 +114,23 @@ std::vector<Match> recipes(const std::vector<const Row *> &rolls, const RGB &tar
 {
     std::vector<Match> result;
     const auto compare = [&](const Row &a, const Row &b) {
-        // Use the slicer's measured blend lookup and pigment model. Never average sRGB channels.
-        const auto color = blend_color_multi({std::string(a.color.begin(), a.color.end()),
-                                              std::string(b.color.begin(), b.color.end())}, {first, 100 - first});
-        const std::wstring predicted(color.begin(), color.end());
-        if (!valid_color(predicted)) return;
-        const double delta = tex2color::color_utils::calc_rgb_color_difference_by_ciede2000(target, rgb(predicted));
-        if (std::isfinite(delta) && (!limit || delta <= *limit))
-            result.push_back({a.index, delta, b.index, predicted});
+        const std::vector<std::string> colors{std::string(a.color.begin(), a.color.end()),
+                                              std::string(b.color.begin(), b.color.end())};
+        Match best{a.index, {}, b.index, {}};
+        // Measured anchors and the pigment model need not form a unimodal curve.
+        // Check every legal integer share and prefer balanced recipes on a tie.
+        for (int share = first ? first : 10; share <= (first ? first : 90); ++share) {
+            const auto color = blend_color_multi(colors, {share, 100 - share});
+            const std::wstring predicted(color.begin(), color.end());
+            if (!valid_color(predicted)) continue;
+            const double delta = tex2color::color_utils::calc_rgb_color_difference_by_ciede2000(target, rgb(predicted));
+            if (!std::isfinite(delta)) continue;
+            if (!best.distance || delta < *best.distance ||
+                (delta == *best.distance && std::abs(share - 50) < std::abs(best.first_percent - 50)))
+                best = {a.index, delta, b.index, predicted, share};
+        }
+        if (best.distance && (!limit || *best.distance <= *limit))
+            result.push_back(best);
     };
     for (size_t i = 0; i < rolls.size(); ++i)
         for (size_t j = i + 1; j < rolls.size(); ++j) {
@@ -129,7 +138,7 @@ std::vector<Match> recipes(const std::vector<const Row *> &rolls, const RGB &tar
             const auto &b = *rolls[j];
             if (lower(a.material) != lower(b.material) || (!a.slot.empty() && a.slot == b.slot)) continue;
             compare(a, b);
-            if (first != 50) compare(b, a);
+            if (first && first != 50) compare(b, a);
         }
     return result;
 }
@@ -277,7 +286,7 @@ Query parse(const std::wstring &input)
         } else if (key.find(L"mix:") == 0) {
             q.mix = key.substr(4);
             std::replace(q.mix.begin(), q.mix.end(), L':', L'/');
-            if (!first_share(q.mix)) fail();
+            if (q.mix != L"auto" && !first_share(q.mix)) fail();
         } else if (key == L"profile:yes" || key == L"profile:no") {
             q.profile = key.substr(8);
         } else if (key == L"compatible:yes" || key == L"compatible:no") {
@@ -325,7 +334,8 @@ std::vector<Match> find(const std::vector<Row> &rows, const Query &q)
     const auto lo = number(q.minimum), hi = number(q.maximum), limit = number(q.tolerance);
     const auto target = valid_color(q.color) ? std::optional<RGB>(rgb(q.color)) : std::nullopt;
     const int first = first_share(q.mix);
-    if (!q.mix.empty() && (!first || !target)) return result;
+    const bool mixing = !q.mix.empty();
+    if (mixing && (!target || (!first && q.mix != L"auto"))) return result;
     std::vector<const Row *> rolls;
     const FilamentSearch terms(q.words);
     std::set<std::wstring> seen;
@@ -348,7 +358,7 @@ std::vector<Match> find(const std::vector<Row> &rows, const Query &q)
             if (hi && (q.include_maximum ? grams > *hi : grams >= *hi)) continue;
         }
         if (!terms.matches(row.search_text, lower(row.uuid))) continue;
-        if (first) {
+        if (mixing) {
             if (row.physical() && !row.material.empty() && row.color_type() == L"solid" &&
                 valid_color(row.color) && (!row.remaining_mg || *row.remaining_mg > 0))
                 rolls.push_back(&row);
@@ -358,7 +368,7 @@ std::vector<Match> find(const std::vector<Row> &rows, const Query &q)
         if (limit && (!delta || *delta > *limit)) continue;
         result.push_back({row.index, delta, -1, {}});
     }
-    if (first) result = recipes(rolls, *target, first, limit);
+    if (mixing) result = recipes(rolls, *target, first, limit);
     if (target)
         std::stable_sort(result.begin(), result.end(), [](const Match &a, const Match &b) {
             return a.distance && (!b.distance || *a.distance < *b.distance);

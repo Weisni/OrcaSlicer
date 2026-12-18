@@ -482,12 +482,13 @@ std::optional<wxString> edit_filament_filters(wxWindow *parent, const wxString &
     auto *mix_line = new wxBoxSizer(wxHORIZONTAL);
     auto *mixed = new ::CheckBox(&dlg);
     mixed->SetValue(!query.mix.empty());
-    auto *ratio = editor(query.mix.empty() ? L"50/50" : query.mix,
-                         {{L"50/50","50/50"}, {L"60/40","60/40"}, {L"70/30","70/30"}, {L"80/20","80/20"},
+    auto *ratio = editor(query.mix == L"auto" ? L"" : query.mix,
+                         {{L"auto","Auto"}, {L"50/50","50/50"}, {L"60/40","60/40"}, {L"70/30","70/30"}, {L"80/20","80/20"},
                           {L"90/10","90/10"}}, FilterInput::Free, 108);
+    ratio->GetTextCtrl()->SetHint("Auto");
     mix_line->Add(mixed, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, gap);
     mix_line->Add(dlg.label(_L("Mixed filament")), 1, wxALIGN_CENTER_VERTICAL);
-    mix_line->Add(dlg.label("mix:70/30"), 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, gap);
+    mix_line->Add(dlg.label("mix:auto"), 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, gap);
     mix_line->Add(ratio);
     left->Add(mix_line, 0, wxEXPAND | wxTOP, gap);
 
@@ -523,7 +524,6 @@ std::optional<wxString> edit_filament_filters(wxWindow *parent, const wxString &
     right->Add(summary, 0, wxEXPAND | wxTOP, gap / 2);
 
     std::vector<Match> matches;
-    std::wstring active_mix;
     const auto pattern = filament_format(false);
     const auto description = [&](const Row &row) {
         return row.uuid.empty() ? row.slot + L" " + row.name : FilamentPicker::format(pattern, row, labels);
@@ -536,17 +536,20 @@ std::optional<wxString> edit_filament_filters(wxWindow *parent, const wxString &
         const auto *match = selected();
         const auto *a = match ? row_at(rows, match->index) : nullptr;
         const auto *b = match ? row_at(rows, match->second) : nullptr;
-        auto show = [&](wxStaticText *line, const Row *row, size_t offset) {
+        auto show = [&](wxStaticText *line, const Row *row, bool second) {
             std::wstring text;
             if (row) {
-                if (b) text = (offset ? L"B  " : L"A  ") + active_mix.substr(offset, 2) + L"%  ";
+                if (b) {
+                    const int share = second ? 100 - match->first_percent : match->first_percent;
+                    text = (second ? L"B  " : L"A  ") + std::to_wstring(share) + L"%  ";
+                }
                 text += description(*row);
             }
             line->SetLabelText(text);
             line->SetToolTip(text);
         };
-        show(line_a, a, 0);
-        show(line_b, b, 3);
+        show(line_a, a, false);
+        show(line_b, b, true);
         use_a->Enable(a != nullptr);
         use_b->Enable(b != nullptr);
     };
@@ -577,10 +580,10 @@ std::optional<wxString> edit_filament_filters(wxWindow *parent, const wxString &
         query.color = hex->value();
         if (!query.color.empty() && query.color.front() != L'#') query.color.insert(0, 1, L'#');
         query.mix = mix ? ratio->value() : L"";
+        if (mix && query.mix.empty()) query.mix = L"auto";
         query.tolerance = tolerance->value();
         result = query.serialize();
         auto parsed = parse(result.ToStdWstring());
-        if (mix && query.mix.empty()) parsed.error = L"mix:50/50";
         for (auto *field : editors)
             if (!field->valid()) parsed.error = field->value();
         for (auto *field : {minimum, maximum, tolerance, ratio, hex})
@@ -588,10 +591,9 @@ std::optional<wxString> edit_filament_filters(wxWindow *parent, const wxString &
                 parsed.error = field->value();
         parsed.words = wxString(parsed.words).Lower().ToStdWstring();
         // The free-text search can itself include a complete mix command.
-        active_mix = parsed.mix;
         matches = FilamentPicker::find(rows, parsed);
         const auto count = wxString::Format("%zu", matches.size());
-        const bool recipes = !active_mix.empty();
+        const bool recipes = !parsed.mix.empty();
         status->SetLabelText(parsed.error.empty() ? (recipes ? _L("Estimated mixtures") : _L("Matches")) + "  " + count :
                              _L("Invalid filter") + "  " + wxString(parsed.error).Left(34));
         help->SetLabelText(recipes ? _L("F6: results    Enter: select A    Shift+Enter: select B") :
@@ -627,7 +629,9 @@ std::optional<wxString> edit_filament_filters(wxWindow *parent, const wxString &
             const auto short_name = [](const Row &row) {
                 return (row.slot.empty() ? L"" : row.slot + L" ") + row.name;
             };
-            const auto name = b ? short_name(*a) + L" + " + short_name(*b) : description(*a);
+            const auto name = b ? std::to_wstring(match.first_percent) + L"/" +
+                                  std::to_wstring(100 - match.first_percent) + L"  " +
+                                  short_name(*a) + L" + " + short_name(*b) : description(*a);
             list->SetItem(index, 2, name);
         }
         if (!matches.empty()) {

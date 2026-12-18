@@ -47,7 +47,7 @@ struct Match {
     std::optional<double> distance;
     int second = -1;
     std::wstring predicted;
-
+    int first_percent = 0;
 };
 
 // The UI passes case-folded strings. Short choices prefer prefixes over substrings.

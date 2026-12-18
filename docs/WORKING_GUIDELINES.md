@@ -195,3 +195,6 @@ Source: user instructions and the root `AGENTS.md`, recorded 2026-09-24.
   Show each field's query syntax, a live count and selectable results together.
   Keep mixed-color suggestions tied to their physical source identities and
   label the predicted result separately from measured print output.
+- For mixed filament search, a target color and the checkbox must suffice.
+  Optimize the ratio independently for every eligible roll pair and show the
+  best ratio with its prediction. Only constrain ratios on explicit request.

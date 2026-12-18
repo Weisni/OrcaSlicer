@@ -206,3 +206,73 @@ TEST_CASE("Mix search compares both orientations and limits the predicted blend 
     for (auto *bad : {L"mix:50/50", L"#112233 mix:09/91", L"#112233 mix:50/40", L"#112233 mix:7//30", L"#112233 mix:"})
         CHECK_FALSE(parse(bad).error.empty());
 }
+
+TEST_CASE("Automatic mixtures minimize color distance independently for each roll pair", "[FilamentSearch]")
+{
+    using namespace Slic3r::FilamentPicker;
+    Row white;
+    white.index = 0;
+    white.uuid = L"a";
+    white.material = L"PLA";
+    white.color = L"#FFFFFF";
+    Row black = white;
+    black.index = 1;
+    black.uuid = L"b";
+    black.color = L"#000000";
+    Row red = white;
+    red.index = 2;
+    red.uuid = L"c";
+    red.color = L"#FF0000";
+
+    const auto target = Slic3r::blend_color_multi({"#FFFFFF", "#000000"}, {37, 63});
+    const std::wstring hex(target.begin(), target.end());
+    const auto query = parse(hex + L" mix:Auto");
+    REQUIRE(query.error.empty());
+    CHECK(parse(query.serialize()).mix == L"auto");
+    CHECK_FALSE(parse(L"mix:auto").error.empty());
+    CHECK_FALSE(parse(hex + L" mix:automatic").error.empty());
+    CHECK(find({white, black}, parse(hex + L" mix:70/30 ~0")).empty());
+    const auto exact = find({white, black}, parse(hex + L" mix:auto ~0"));
+    REQUIRE(exact.size() == 1);
+    CHECK(exact.front().first_percent == 37);
+    CHECK(exact.front().predicted == hex);
+    CHECK(exact.front().distance == 0.);
+
+    const std::vector<Row> rows{white, black, red};
+    const auto matches = find(rows, query);
+    REQUIRE(matches.size() == 3);
+    CHECK(matches[0].distance <= matches[1].distance);
+    CHECK(matches[1].distance <= matches[2].distance);
+    CHECK(matches[0].first_percent != matches[1].first_percent);
+    for (const auto &match : matches) {
+        REQUIRE(match.index < match.second);
+        REQUIRE(match.distance.has_value());
+        const std::vector<Row> pair{rows.at(match.index), rows.at(match.second)};
+        // Compare with a complete sweep of the explicit ratio mode.
+        double minimum = 1000.;
+        for (int share = 10; share <= 90; ++share) {
+            const auto ratio = std::to_wstring(share) + L"/" + std::to_wstring(100 - share);
+            const auto fixed = find(pair, parse(hex + L" mix:" + ratio));
+            REQUIRE_FALSE(fixed.empty());
+            const auto &forward = fixed.front().index == match.index ? fixed.front() : fixed.back();
+            if (*forward.distance < minimum) minimum = *forward.distance;
+            if (share == match.first_percent) CHECK(match.predicted == forward.predicted);
+        }
+        CHECK(*match.distance == minimum);
+    }
+
+    const auto light = find({white, black}, parse(L"#FFFFFF mix:auto"));
+    const auto dark = find({white, black}, parse(L"#000000 mix:auto"));
+    REQUIRE(light.size() == 1);
+    REQUIRE(dark.size() == 1);
+    CHECK(light.front().first_percent == 90);
+    CHECK(dark.front().first_percent == 10);
+    black.color = white.color;
+    // Even identical input colors can shift slightly in the pigment model.
+    const auto midpoint = Slic3r::blend_color_multi({"#FFFFFF", "#FFFFFF"}, {50, 50});
+    const auto tied = find({white, black}, parse(std::wstring(midpoint.begin(), midpoint.end()) + L" mix:auto ~0"));
+    REQUIRE(tied.size() == 1);
+    CHECK(tied.front().first_percent == 50);
+    black.remaining_mg = 0;
+    CHECK(find({white, black}, query).empty());
+}

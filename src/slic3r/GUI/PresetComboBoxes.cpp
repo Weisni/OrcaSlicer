@@ -1263,11 +1263,11 @@ void PlaterPresetComboBox::configure_filament_search()
             if (const auto *other = FilamentPicker::row_at(m_picker_rows, match.second)) {
                 const auto prefix = FilamentPicker::format(L"[$ColorDistance]", *row, labels, match.distance) +
                                     L" | " + match.predicted + L" | ";
-                const auto component = [&](const auto &roll, size_t offset) {
-                    return query.mix.substr(offset, 2) + L"% " +
+                const auto component = [&](const auto &roll, int percent) {
+                    return std::to_wstring(percent) + L"% " +
                            FilamentPicker::format(L"[$AmsSlot] [$MaterialName] [$MaterialId]", roll, labels);
                 };
-                const auto a = component(*row, 0), b = component(*other, 3);
+                const auto a = component(*row, match.first_percent), b = component(*other, 100 - match.first_percent);
                 // Each line selects only the leading physical component, never a virtual stock row.
                 results.push_back({row->index, prefix + L"A  " + a + L"  (+ " + b + L")"});
                 results.push_back({other->index, prefix + L"B  " + b + L"  (+ " + a + L")"});

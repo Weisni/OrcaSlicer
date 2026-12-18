@@ -85,8 +85,10 @@ See the [filament filters and display guide](docs/releases/2.5.35.md).
 - [x] Verify the Windows test package, local regression suites and synthetic
   P2S High Flow selection. The fixture has 16 rolls and no physical printer.
 - [x] Add keyboard-driven fuzzy completion, per-field command hints and a
-  selectable result list. Rank two-roll predictions at a specified ratio
-  with the existing mixture model. Verify direct B2 selection in a test copy.
+  selectable result list. Verify direct B2 selection in a test copy.
+- [x] Optimize the ratio for every eligible two-roll combination by default.
+  The Windows preview found 25 pairs for `pla #FF8000 mix:auto ~10` and
+  improved the closest prediction from ΔE 0.9 at fixed 70/30 to 0.5 at 11/89.
 - [ ] Review the final Windows preview with the user before release. Check
   additional display scales, supported platform builds and release CI.
 

@@ -9,6 +9,7 @@
 #include <cstdio>
 #include <fstream>
 #include <limits>
+#include <map>
 #include <string>
 #include <utility>
 #include <vector>
@@ -450,37 +451,35 @@ std::string lookup_measured_blend_color(const std::vector<std::string>& componen
         LabColor         lab;
         std::string      hex;
     };
-    std::vector<Anchor> anchors;
+    // Index the immutable calibration table once. The picker evaluates up to
+    // 81 ratios for each pair and most pairs have no measured anchors.
+    static const auto by_components = [normalize_hex] {
+        std::map<std::vector<std::string>, std::vector<Anchor>> index;
+        for (const StandardRecipeEntry& entry : standard_entries()) {
+            if (entry.source != "measured" && entry.source != "interpolated")
+                continue;
+            std::vector<std::pair<std::string, int>> pairs;
+            for (size_t i = 0; i < entry.component_hexes.size(); ++i)
+                pairs.emplace_back(normalize_hex(entry.component_hexes[i]), entry.ratios[i]);
+            std::sort(pairs.begin(), pairs.end());
 
-    for (const StandardRecipeEntry& entry : standard_entries()) {
-        if (entry.source != "measured" && entry.source != "interpolated")
-            continue;
-        if (entry.component_hexes.size() != n)
-            continue;
-
-        std::vector<std::pair<std::string, int>> e_pairs;
-        e_pairs.reserve(n);
-        for (size_t i = 0; i < n; ++i)
-            e_pairs.emplace_back(normalize_hex(entry.component_hexes[i]), entry.ratios[i]);
-        std::sort(e_pairs.begin(), e_pairs.end());
-
-        bool same_set = true;
-        for (size_t i = 0; i < n; ++i)
-            if (e_pairs[i].first != in_hexes[i]) { same_set = false; break; }
-        if (!same_set)
-            continue;
-
-        Anchor a;
-        a.ratios.reserve(n);
-        for (const auto& p : e_pairs) a.ratios.push_back(p.second);
-        a.lab = entry.measured_lab;
-        a.hex = entry.measured_hex;
-
-        if (a.ratios == in_ratios)
-            return a.hex;
-
-        anchors.push_back(std::move(a));
-    }
+            std::vector<std::string> hexes;
+            Anchor anchor{{}, entry.measured_lab, entry.measured_hex};
+            for (const auto& pair : pairs) {
+                hexes.push_back(pair.first);
+                anchor.ratios.push_back(pair.second);
+            }
+            index[hexes].push_back(std::move(anchor));
+        }
+        return index;
+    }();
+    const auto found = by_components.find(in_hexes);
+    if (found == by_components.end())
+        return {};
+    for (const Anchor& anchor : found->second)
+        if (anchor.ratios == in_ratios)
+            return anchor.hex;
+    auto anchors = found->second;
 
     if (anchors.size() < 2)
         return {};
