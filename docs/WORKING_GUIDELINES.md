@@ -198,3 +198,6 @@ Source: user instructions and the root `AGENTS.md`, recorded 2026-09-24.
 - For mixed filament search, a target color and the checkbox must suffice.
   Optimize the ratio independently for every eligible roll pair and show the
   best ratio with its prediction. Only constrain ratios on explicit request.
+- Selecting a mixture adds the entire recipe to the project. Reuse matching
+  physical source slots and add missing rolls before creating the virtual
+  filament. Preserve the existing assignments and avoid duplicate mixtures.

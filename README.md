@@ -89,6 +89,9 @@ See the [filament filters and display guide](docs/releases/2.5.35.md).
 - [x] Optimize the ratio for every eligible two-roll combination by default.
   The Windows preview found 25 pairs for `pla #FF8000 mix:auto ~10` and
   improved the closest prediction from ΔE 0.9 at fixed 70/30 to 0.5 at 11/89.
+- [x] Add complete search recipes to the project from the dropdown or filter
+  results. Verify two missing sources, a shared source, duplicate prevention
+  and cancellation using an isolated Windows simulator.
 - [ ] Review the final Windows preview with the user before release. Check
   additional display scales, supported platform builds and release CI.
 

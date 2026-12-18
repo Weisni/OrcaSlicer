@@ -3,6 +3,7 @@
 #include <map>
 #include <string>
 #include "libslic3r/Config.hpp"
+#include "libslic3r/FilamentMixer.hpp"
 #include "libslic3r/PresetBundle.hpp"
 #include "libslic3r/HaMaterialBinding.hpp"
 #include "libslic3r/HaProjectMaterialSync.hpp"
@@ -477,4 +478,99 @@ TEST_CASE("Local-only inventory rows cannot masquerade as HA imports", "[HaProje
     auto reviewed = rows;
     reviewed[0].local_only = false;
     CHECK_THROWS(stage(original, reviewed, rows, {{0, 0, false}}));
+}
+
+TEST_CASE("A search recipe preserves the project and imports only missing physical sources", "[HaProjectMaterialSync][FilamentMix]")
+{
+    using namespace Slic3r;
+    PresetBundle bundle;
+    bundle.set_num_filaments(2, "#FFE820");
+    // set_num_filaments applies the requested color only to newly created slots.
+    bundle.project_config.option<ConfigOptionStrings>("filament_colour")->values[0] = "#FFE820";
+    bundle.project_config.option<ConfigOptionStrings>("filament_multi_colour")->values[0] = "#FFE820";
+    const std::string endpoint = "test-provider";
+    const MixSource yellow{"11111111-1111-1111-1111-111111111111", "#FFE820", "PLA", "B1", "Yellow"};
+    const MixSource orange{"22222222-2222-2222-2222-222222222222", "#FF7900", "PLA", "", "Orange"};
+    MixRequest request{{yellow, orange}, 11};
+    std::vector<Row> rows;
+    for (const auto &source : request.sources) {
+        rows.push_back({{source.slot, source.uuid, "Vendor", source.preset, source.material, source.color,
+                         source.preset, 1}, source.preset, "", 100000});
+        rows.back().assignment.rainbow_preview = std::string();
+    }
+    auto &config = bundle.project_config;
+    const auto original = bundle.filament_presets;
+    const auto apply_mix = [&](const MixPlan &plan) {
+        const Project before{bundle.filament_presets, config.option<ConfigOptionStrings>("filament_colour")->values};
+        const auto staged = stage(before, rows, rows, plan.additions);
+        extend_project(bundle, staged);
+        bundle.filament_presets = staged.presets;
+        for (const auto &addition : plan.additions)
+            HaMaterialBinding::set(config, addition.project_index,
+                {rows[addition.source_index].assignment.spool_uuid, endpoint, "duck-poop-demo"}, staged.presets.size());
+        append_mix(bundle, plan, normalize_slot_order(bundle));
+    };
+
+    SECTION("Matching color alone does not identify a roll and the virtual slot owns no stock") {
+        const auto plan = plan_mix(bundle, request, rows, endpoint);
+        REQUIRE(plan.additions.size() == 2);
+        apply_mix(plan);
+        REQUIRE(bundle.filament_presets.size() == 5);
+        CHECK(bundle.filament_presets[0] == original[0]);
+        CHECK(bundle.filament_presets[1] == original[1]);
+        CHECK(bundle.filament_presets[2] == "Yellow");
+        CHECK(bundle.filament_presets[3] == "Orange");
+        CHECK(bundle.is_mixed_filament(4));
+        CHECK(config.option<ConfigOptionStrings>("filament_mixed_components")->values.at(4) == "3,4");
+        CHECK(config.option<ConfigOptionStrings>("filament_mixed_sublayer_ratios")->values.at(4) == "0.1100,0.8900");
+        CHECK(config.option<ConfigOptionStrings>("filament_colour")->values.at(4) ==
+              blend_color_multi({yellow.color, orange.color}, {11, 89}));
+        const auto bindings = HaMaterialBinding::read(config, 5);
+        CHECK(bindings[2].spool_uuid == yellow.uuid);
+        CHECK(bindings[3].spool_uuid == orange.uuid);
+        CHECK(bindings[4].spool_uuid.empty());
+        const auto again = plan_mix(bundle, request, rows, endpoint);
+        CHECK(again.additions.empty());
+        CHECK(again.existing == 4);
+        CHECK(plan_mix(bundle, {{orange, yellow}, 89}, rows, endpoint).existing == 4);
+        request.first_percent = 40;
+        CHECK(plan_mix(bundle, request, rows, endpoint).existing == -1);
+    }
+    SECTION("A new roll moves ahead of a previous virtual slot") {
+        HaMaterialBinding::set(config, 0, {yellow.uuid, endpoint, "duck-poop-demo"}, 2);
+        append_mix(bundle, {{}, {1, 2}, {50, 50}}, {});
+        const auto plan = plan_mix(bundle, request, rows, endpoint);
+        REQUIRE(plan.additions.size() == 1);
+        CHECK(plan.additions.front().project_index == 3);
+        apply_mix(plan);
+        CHECK(bundle.num_physical_filaments() == 3);
+        CHECK(bundle.num_mixed_filaments() == 2);
+        CHECK(find_fixed_mixed_filament(config, {1, 2}, {50, 50}) == 3);
+        CHECK(find_fixed_mixed_filament(config, {1, 3}, {11, 89}) == 4);
+        CHECK(HaMaterialBinding::read(config, 5)[2].spool_uuid == orange.uuid);
+    }
+    SECTION("Changed sources or insufficient capacity cannot partially import a recipe") {
+        const auto before = config;
+        rows[1].remaining_mg = 0;
+        CHECK_THROWS(plan_mix(bundle, request, rows, endpoint));
+        rows[1].remaining_mg = 1;
+        rows[1].assignment.rainbow_preview = "palette";
+        CHECK_THROWS(plan_mix(bundle, request, rows, endpoint));
+        rows[1].assignment.rainbow_preview.reset();
+        rows[1].assignment.color = "#000000";
+        CHECK_THROWS(plan_mix(bundle, request, rows, endpoint));
+        CHECK(config == before);
+        rows[1].assignment.color = orange.color;
+        bundle.set_num_filaments(unsigned(EnforcerBlockerType::ExtruderMax) - 2, "#FFFFFF");
+        CHECK_THROWS(plan_mix(bundle, request, rows, endpoint));
+    }
+    SECTION("Native AMS trays can reuse matching unbound presets") {
+        for (auto &source : request.sources) source.uuid.clear();
+        request.sources[1].slot = "A2";
+        bundle.filament_presets[0] = yellow.preset;
+        const auto plan = plan_mix(bundle, request, {}, {});
+        CHECK(plan.components == std::vector<unsigned int>{1, 3});
+        REQUIRE(plan.additions.size() == 1);
+        CHECK(plan.additions.front().source_index == 1);
+    }
 }

@@ -60,6 +60,7 @@ class TextInput;
 
 namespace Slic3r {
 
+namespace HaProjectMaterialSync { struct MixRequest; }
 struct PlateData;
 typedef std::vector<PlateData*> PlateDataPtrs;
 struct PublishedMaterialEntry;
@@ -247,7 +248,7 @@ public:
     void update_dynamic_filament_list();
     void configure_ha_material_demo();
     bool sync_ha_material_demo(bool report_error = true, const std::string &selected_roll = {}, int selected_index = -1,
-                               bool use_roll_preview = false);
+                               bool use_roll_preview = false, const HaProjectMaterialSync::MixRequest *mix = nullptr);
 
     PlaterPresetComboBox *  printer_combox();
     ObjectList*             obj_list();

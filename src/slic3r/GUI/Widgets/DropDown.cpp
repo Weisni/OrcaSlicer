@@ -654,7 +654,7 @@ int DropDown::selectedItem()
     if (selection < 0)
         return -1;
     if (filtering) {
-        const auto it = std::find_if(matches.begin(), matches.end(), [this](const SearchResult &m) { return m.index == selection; });
+        const auto it = std::find_if(matches.begin(), matches.end(), [this](const SearchResult &m) { return !m.activate && m.index == selection; });
         return it == matches.end() ? -1 : int(it - matches.begin());
     }
     // BUG FIX: Can't take the shortcut if subDropDown exists (which means there are groups)
@@ -1052,6 +1052,11 @@ void DropDown::sendDropDownEvent()
     int index = hoverIndex();
     if (index < 0 || (items[index].style & DD_ITEM_STYLE_DISABLED))
         return;
+    if (filtering && matches[hover_item].activate) {
+        // The popup and its matches may disappear when the action rebuilds the sidebar.
+        CallAfter(matches[hover_item].activate);
+        return;
+    }
     wxCommandEvent event(wxEVT_COMBOBOX, GetId());
     event.SetEventObject(this);
     event.SetInt(index);

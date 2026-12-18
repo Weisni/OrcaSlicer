@@ -398,7 +398,7 @@ private:
 } // namespace
 
 std::optional<wxString> edit_filament_filters(wxWindow *parent, const wxString &input, const std::vector<Row> &rows,
-                                             const wxString &project_color, bool pick_color, int &selected_index)
+                                             const wxString &project_color, bool pick_color, Match &choice)
 {
     auto query = parse(input.ToStdWstring());
     const auto project = project_color.Left(7);
@@ -513,6 +513,8 @@ std::optional<wxString> edit_filament_filters(wxWindow *parent, const wxString &
     auto *line_a = detail();
     auto *line_b = detail();
     auto *actions = new wxBoxSizer(wxHORIZONTAL);
+    auto *add_mix = dlg.button(_L("Add Mixed Filament"));
+    actions->Add(add_mix, 2, wxRIGHT, gap);
     auto *use_a = dlg.button(_L("Select"));
     auto *use_b = dlg.button(_L("Select B"));
     actions->Add(use_a, 1, wxRIGHT, gap);
@@ -550,19 +552,26 @@ std::optional<wxString> edit_filament_filters(wxWindow *parent, const wxString &
         };
         show(line_a, a, false);
         show(line_b, b, true);
+        add_mix->Enable(b != nullptr);
         use_a->Enable(a != nullptr);
         use_b->Enable(b != nullptr);
     };
-    auto choose = [&](bool second) {
+    enum class Pick { Result, First, Second };
+    auto choose = [&](Pick what) {
         const auto *match = selected();
-        if (!match || (second && match->second < 0)) return;
-        selected_index = second ? match->second : match->index;
+        if (!match || (what == Pick::Second && match->second < 0)) return;
+        choice = *match;
+        if (what != Pick::Result) {
+            if (what == Pick::Second) choice.index = choice.second;
+            choice.second = -1;
+        }
         dlg.EndModal(wxID_OK);
     };
-    use_a->Bind(wxEVT_BUTTON, [&](wxCommandEvent &) { choose(false); });
-    use_b->Bind(wxEVT_BUTTON, [&](wxCommandEvent &) { choose(true); });
+    add_mix->Bind(wxEVT_BUTTON, [&](wxCommandEvent &) { choose(Pick::Result); });
+    use_a->Bind(wxEVT_BUTTON, [&](wxCommandEvent &) { choose(Pick::First); });
+    use_b->Bind(wxEVT_BUTTON, [&](wxCommandEvent &) { choose(Pick::Second); });
     list->Bind(wxEVT_LIST_ITEM_SELECTED, [&](wxListEvent &) { describe(); });
-    list->Bind(wxEVT_LIST_ITEM_ACTIVATED, [&](wxListEvent &) { choose(false); });
+    list->Bind(wxEVT_LIST_ITEM_ACTIVATED, [&](wxListEvent &) { choose(Pick::Result); });
     wxString result;
     auto refresh = [&] {
         const bool mix = mixed->GetValue();
@@ -596,11 +605,12 @@ std::optional<wxString> edit_filament_filters(wxWindow *parent, const wxString &
         const bool recipes = !parsed.mix.empty();
         status->SetLabelText(parsed.error.empty() ? (recipes ? _L("Estimated mixtures") : _L("Matches")) + "  " + count :
                              _L("Invalid filter") + "  " + wxString(parsed.error).Left(34));
-        help->SetLabelText(recipes ? _L("F6: results    Enter: select A    Shift+Enter: select B") :
+        help->SetLabelText(recipes ? _L("F6: results    Enter: add mix    OK: apply filters") :
                                      _L("F6: results    Enter: select    OK: apply filters"));
         summary->GetTextCtrl()->ChangeValue(result);
         summary->GetTextCtrl()->SetHint(_L("Search"));
         dlg.buttons->GetOK()->Enable(parsed.error.empty());
+        add_mix->Show(recipes);
         use_b->Show(recipes);
         use_a->SetLabel(recipes ? _L("Select A") : _L("Select"));
         list->Freeze();
@@ -666,7 +676,7 @@ std::optional<wxString> edit_filament_filters(wxWindow *parent, const wxString &
             if (list->HasFocus()) words->GetTextCtrl()->SetFocus();
             else list->SetFocus();
         } else if ((key == WXK_RETURN || key == WXK_NUMPAD_ENTER) && (list->HasFocus() || e.ControlDown())) {
-            choose(e.ShiftDown());
+            choose(e.ShiftDown() ? Pick::Second : Pick::Result);
         } else e.Skip();
     });
     refresh();

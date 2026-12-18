@@ -6581,7 +6581,7 @@ void Sidebar::configure_ha_material_demo()
 }
 
 bool Sidebar::sync_ha_material_demo(bool report_error, const std::string &selected_roll, int selected_index,
-                                   bool use_roll_preview)
+                                   bool use_roll_preview, const HaProjectMaterialSync::MixRequest *mix)
 {
     if (p->plater->is_background_process_slicing()) {
         if (report_error) wxMessageBox("Wait for slicing to finish before synchronizing HA project materials.", "HA material demo", wxOK, this);
@@ -6589,15 +6589,19 @@ bool Sidebar::sync_ha_material_demo(bool report_error, const std::string &select
     }
     try {
         const auto endpoint = wxGetApp().app_config->get("ha_material_demo_endpoint");
-        if (endpoint.empty()) throw std::runtime_error("Configure the HA demo endpoint first");
+        const bool native_mix = mix && mix->native_ams();
+        if (mix && (is_new_project_in_gcode3mf() || native_mix == HaMaterialProvider::enabled()))
+            throw std::runtime_error("The project or material source changed. Repeat the mixture search.");
+        if (!native_mix && endpoint.empty()) throw std::runtime_error("Configure the HA demo endpoint first");
         auto *bundle = wxGetApp().preset_bundle;
         if (bundle->printers.get_edited_preset().printer_technology() != ptFFF)
             throw std::runtime_error("HA project filament synchronization requires an FFF printer");
         // A direct material selection spans several requests but owns one
         // loading window. Dialog review phases use shorter nested sequences.
         std::optional<HaNetworkOperation::Sequence> material_loading;
-        if (!selected_roll.empty()) material_loading.emplace(this);
+        if (!selected_roll.empty() || (mix && !native_mix)) material_loading.emplace(this);
         const auto read_rows = [&]() {
+            if (native_mix) return std::vector<HaProjectMaterialSync::Row>{};
             HaNetworkOperation::Sequence loading(this);
             wxBusyCursor cursor;
             const auto snapshot = HaMaterialProvider::enabled() ? HaMaterialProvider::fresh_snapshot() : ha_inventory_request(endpoint);
@@ -6685,6 +6689,30 @@ bool Sidebar::sync_ha_material_demo(bool report_error, const std::string &select
         const auto *binding_option = bundle->project_config.option<ConfigOptionStrings>(HaMaterialBinding::config_key);
         const auto reviewed_bindings = binding_option ? binding_option->values : std::vector<std::string>{};
         const auto initial_rows = read_rows();
+        HaProjectMaterialSync::MixPlan mix_plan;
+        if (mix) {
+            if (native_mix) {
+                for (const auto &source : mix->sources) {
+                    const auto *preset = bundle->filaments.find_preset(source.preset, false);
+                    const auto &trays = bundle->filament_ams_list;
+                    const bool present = std::any_of(trays.begin(), trays.end(), [&](const auto &entry) {
+                        const auto &tray = entry.second;
+                        return tray.opt_string("tray_name", 0u) == source.slot &&
+                               tray.opt_string("filament_colour", 0u).substr(0, 7) == source.color &&
+                               tray.opt_string("filament_type", 0u) == source.material;
+                    });
+                    if (!present || !preset || !HaMaterialProvider::compatible(*bundle, *preset, source.material))
+                        throw std::runtime_error("The AMS tray or filament profile changed. Repeat the mixture search.");
+                }
+            }
+            mix_plan = HaProjectMaterialSync::plan_mix(*bundle, *mix, initial_rows, endpoint);
+            if (mix_plan.existing >= 0) {
+                material_loading.reset();
+                wxMessageBox(wxString::Format(_L("Mixed filament %d is already in this project."), mix_plan.existing + 1),
+                             _L("Mixed filament"), wxOK | wxICON_INFORMATION, this);
+                return true;
+            }
+        }
         const auto effective_preset = [&](const std::string &name, const PresetBundle *source = nullptr) -> const Preset * {
             const auto &materials = source ? source->filaments : bundle->filaments;
             const auto &edited = materials.get_edited_preset();
@@ -6712,7 +6740,7 @@ bool Sidebar::sync_ha_material_demo(bool report_error, const std::string &select
             const auto *current_colors = bundle->project_config.option<ConfigOptionStrings>("filament_colour");
             const auto *current_bindings = bundle->project_config.option<ConfigOptionStrings>(HaMaterialBinding::config_key);
             if (p->plater->is_background_process_slicing() ||
-                !(wxGetApp().app_config->get_bool("ha_material_demo_enabled") || HaMaterialProvider::enabled()) ||
+                !(native_mix || wxGetApp().app_config->get_bool("ha_material_demo_enabled") || HaMaterialProvider::enabled()) ||
                 wxGetApp().app_config->get("ha_material_demo_endpoint") != endpoint ||
                 HaMaterialProvider::enabled() != provider_mode ||
                 (provider_mode && (HaMaterialProvider::physical_device_id() != provider_device ||
@@ -6856,7 +6884,7 @@ bool Sidebar::sync_ha_material_demo(bool report_error, const std::string &select
             }
         }
         if (p->plater->is_background_process_slicing() ||
-            !(wxGetApp().app_config->get_bool("ha_material_demo_enabled") || HaMaterialProvider::enabled()) ||
+            !(native_mix || wxGetApp().app_config->get_bool("ha_material_demo_enabled") || HaMaterialProvider::enabled()) ||
             wxGetApp().app_config->get("ha_material_demo_endpoint") != endpoint ||
             bundle->printers.get_edited_preset().config != printer_config ||
             bundle->prints.get_edited_preset().config != process_config ||
@@ -6872,7 +6900,7 @@ bool Sidebar::sync_ha_material_demo(bool report_error, const std::string &select
             preview += std::to_string(i + 1) + ": " + (i<original.presets.size()?original.presets[i]+" "+original.colors[i]:"<new project material>") +
                        "\n -> " + staged.presets[i] + " " + staged.colors[i] + "\n\n";
         }
-        if (!HaMaterialProvider::enabled() && wxMessageBox(from_u8(preview), _L("Load project materials from HA"),
+        if (!native_mix && !HaMaterialProvider::enabled() && wxMessageBox(from_u8(preview), _L("Load project materials from HA"),
                          wxYES_NO | wxNO_DEFAULT | wxICON_QUESTION, this) != wxYES) return std::nullopt;
         validate_project(original);
         if (bundle->project_config != reviewed_project_config)
@@ -6891,8 +6919,12 @@ bool Sidebar::sync_ha_material_demo(bool report_error, const std::string &select
                         throw std::runtime_error("The selected HA material changed while downloading; reopen synchronization");
                 }
             }
+            const auto fresh = read_rows();
             validate_project(original);
-            HaProjectMaterialSync::stage(original, reviewed, read_rows(), selections);
+            HaProjectMaterialSync::stage(original, reviewed, fresh, selections);
+            // Reused rolls do not occur in the import list. Check both again after profile dialogs.
+            if (mix)
+                for (const auto &source : mix->sources) HaProjectMaterialSync::mix_row(fresh, source);
         }
         size_t active_index = p->editing_filament >= 0 ? size_t(p->editing_filament) :
                                    (original.presets.size() == 1 ? 0 : size_t(-1));
@@ -6905,8 +6937,18 @@ bool Sidebar::sync_ha_material_demo(bool report_error, const std::string &select
                 original.presets, staged.presets, bundle->filaments.get_edited_preset().name);
             active_index = replacement.value_or(size_t(-1));
         }
+        if (native_mix) {
+            for (const auto &addition : mix_plan.additions) {
+                const auto &source = mix->sources.at(addition.source_index);
+                staged.presets.push_back(source.preset);
+                staged.colors.push_back(source.color);
+            }
+        }
         PresetBundle staged_bundle(*bundle);
         HaProjectMaterialSync::extend_project(staged_bundle,staged);
+        if (native_mix)
+            for (const auto &addition : mix_plan.additions)
+                staged_bundle.set_filament_preset(addition.project_index, staged.presets.at(addition.project_index));
         const auto previous_bindings = provider_mode ? HaMaterialBinding::read(bundle->project_config, original.presets.size())
                                                      : std::vector<HaMaterialBinding::Binding>();
         bool rainbow_changed = false;
@@ -6974,7 +7016,7 @@ bool Sidebar::sync_ha_material_demo(bool report_error, const std::string &select
         const bool reload_material = profiles_changed && active_index < original.presets.size() &&
             staged.presets[active_index] != original.presets[active_index];
         auto flush_updates = HaProjectMaterialSync::flushing_volume_updates(
-            original, staged, selections, bundle->ams_multi_color_filment, wxGetApp().app_config->get("auto_calculate_flush"));
+            original, staged, native_mix ? mix_plan.additions : selections, bundle->ams_multi_color_filment, wxGetApp().app_config->get("auto_calculate_flush"));
         const auto slot_moves = HaProjectMaterialSync::normalize_slot_order(staged_bundle);
         for (int &index : flush_updates)
             if (const auto moved = slot_moves.find(index); moved != slot_moves.end())
@@ -6983,6 +7025,7 @@ bool Sidebar::sync_ha_material_demo(bool report_error, const std::string &select
         if (active_index < staged_bundle.filament_presets.size())
             if (const auto moved = slot_moves.find(int(active_index)); moved != slot_moves.end())
                 active_index = size_t(moved->second);
+        if (mix) HaProjectMaterialSync::append_mix(staged_bundle, mix_plan, slot_moves);
         staged.presets = staged_bundle.filament_presets;
         staged.colors = staged_bundle.project_config.option<ConfigOptionStrings>("filament_colour")->values;
         staged.is_mixed = staged_bundle.project_config.option<ConfigOptionBools>("filament_is_mixed")->values;
@@ -7018,7 +7061,7 @@ bool Sidebar::sync_ha_material_demo(bool report_error, const std::string &select
         bool reloaded_material = false;
         bool refreshed_filament_count = false;
         try {
-            p->plater->take_snapshot("Synchronize project filaments from Home Assistant");
+            p->plater->take_snapshot(mix ? "Add mixed filament" : "Synchronize project filaments from Home Assistant");
             bundle->filament_presets=staged.presets;
             bundle->ams_multi_color_filment=staged_bundle.ams_multi_color_filment;
             bundle->project_config.swap(staged_bundle.project_config);
@@ -7061,7 +7104,7 @@ bool Sidebar::sync_ha_material_demo(bool report_error, const std::string &select
                 plate.plate->invalidate_exclusion_volume_preview();
                 plate.plate->update_slice_result_valid_state(false);
             }
-            if (!slot_moves.empty()) wxGetApp().get_tab(Preset::TYPE_PRINT)->update();
+            if (mix || !slot_moves.empty()) wxGetApp().get_tab(Preset::TYPE_PRINT)->update();
             if (!flush_updates.empty())
                 recalculate_flushing_volumes(flush_updates);
             p->plater->on_config_change(bundle->full_config());
@@ -7073,7 +7116,7 @@ bool Sidebar::sync_ha_material_demo(bool report_error, const std::string &select
             for (auto *combo : p->combos_filament) combo->update();
             p->plater->update_project_dirty_from_presets();
             Layout();
-            if (!flush_updates.empty()) {
+            if (mix || !flush_updates.empty()) {
                 bundle->export_selections(*wxGetApp().app_config);
                 set_flushing_volume_warning(is_flush_config_modified());
             }
@@ -7259,6 +7302,12 @@ bool Sidebar::sync_ha_material_demo(bool report_error, const std::string &select
             if(!HaInventorySelection::spool(local,uuid)) return std::nullopt;
             return HaInventorySelection::balance(local,uuid);
         };
+        if (mix) {
+            const std::vector<HaProjectMaterialSync::Selection> no_imports;
+            if (!load(native_mix ? no_imports : mix_plan.additions, initial, initial_rows)) return false;
+            wxPostEvent(this, SimpleEvent(EVT_SCHEDULE_BACKGROUND_PROCESS, this));
+            return true;
+        }
         if (HaMaterialProvider::enabled()) {
             const auto &rows = initial_rows;
             if (!selected_roll.empty()) {

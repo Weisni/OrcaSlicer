@@ -1,6 +1,7 @@
 #pragma once
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <initializer_list>
@@ -14,6 +15,7 @@
 #include "Config.hpp"
 #include "FilamentMixer.hpp"
 #include "HaMaterialSource.hpp"
+#include "HaMaterialBinding.hpp"
 #include "HaInventorySelection.hpp"
 #include "PresetBundle.hpp"
 #include "RainbowFilamentPreview.hpp"
@@ -197,6 +199,117 @@ inline std::map<int, int> normalize_slot_order(PresetBundle &bundle)
     bundle.filament_presets.swap(presets);
     bundle.ams_multi_color_filment.swap(ams_colors);
     return remap;
+}
+
+struct MixSource {
+    std::string uuid, color, material, slot, preset;
+};
+
+struct MixRequest {
+    std::array<MixSource, 2> sources;
+    int first_percent;
+
+    bool native_ams() const { return sources[0].uuid.empty(); }
+};
+
+struct MixPlan {
+    std::vector<Selection> additions;
+    std::vector<unsigned int> components; // One-based before slot normalization.
+    std::vector<int> ratios;
+    int existing = -1;
+};
+
+inline size_t mix_row(const std::vector<Row> &rows, const MixSource &source)
+{
+    const auto it = std::find_if(rows.begin(), rows.end(), [&](const Row &row) {
+        return row.assignment.spool_uuid == source.uuid && row.assignment.slot == source.slot;
+    });
+    if (it == rows.end() || it->local_only || it->remaining_mg <= 0 ||
+        it->assignment.color != source.color || it->assignment.material_type != source.material ||
+        (it->assignment.rainbow_preview && !it->assignment.rainbow_preview->empty()))
+        throw std::runtime_error("A mixture source changed or is no longer available. Repeat the search.");
+    return size_t(it - rows.begin());
+}
+
+inline MixPlan plan_mix(const PresetBundle &bundle, const MixRequest &request,
+                        const std::vector<Row> &rows, const std::string &endpoint)
+{
+    const auto &a = request.sources[0];
+    const auto &b = request.sources[1];
+    if (request.first_percent < 10 || request.first_percent > 90 || a.material.empty() ||
+        !HaMaterialSource::same_material_family(a.material, b.material) ||
+        (a.uuid.empty() != b.uuid.empty()) || (!a.uuid.empty() && a.uuid == b.uuid) ||
+        (request.native_ams() && (a.slot.empty() || b.slot.empty())) || (!a.slot.empty() && a.slot == b.slot))
+        throw std::runtime_error("Select two distinct rolls of the same material for the mixture.");
+
+    const auto count = bundle.filament_presets.size();
+    const auto &config = bundle.project_config;
+    const auto bindings = HaMaterialBinding::read(config, count);
+    const auto *colors = config.option<ConfigOptionStrings>("filament_colour");
+    const auto *rainbows = config.option<ConfigOptionStrings>(rainbow_filament_config_key);
+    if (!colors || colors->values.size() != count)
+        throw std::runtime_error("The project filament colors are inconsistent.");
+    MixPlan plan;
+    plan.ratios = {request.first_percent, 100 - request.first_percent};
+    for (size_t side = 0; side < request.sources.size(); ++side) {
+        const auto &source = request.sources[side];
+        const size_t row = request.native_ams() ? side : mix_row(rows, source);
+        size_t index = 0;
+        for (; index < count; ++index) {
+            if (bundle.is_mixed_filament(index) || colors->values[index] != source.color ||
+                (rainbows && index < rainbows->values.size() && load_rainbow_filament_preview(rainbows->values[index])) ||
+                (index < bundle.ams_multi_color_filment.size() && bundle.ams_multi_color_filment[index].size() > 1) ||
+                (!plan.components.empty() && plan.components.front() == index + 1))
+                continue;
+            const auto &binding = bindings[index];
+            if (request.native_ams()) {
+                if (binding.spool_uuid.empty() && bundle.filament_presets[index] == source.preset) break;
+            } else if (binding.spool_uuid == source.uuid && binding.source == endpoint &&
+                       binding.printer_id == "duck-poop-demo" &&
+                       (binding.profile_context.empty() || binding.profile_context == rows[row].assignment.profile_context_key))
+                break;
+        }
+        if (index == count) {
+            index += plan.additions.size();
+            plan.additions.push_back({row, index, false});
+        }
+        plan.components.push_back(unsigned(index + 1));
+    }
+    if (plan.additions.empty()) {
+        plan.existing = find_fixed_mixed_filament(config, plan.components, plan.ratios);
+        if (plan.existing < 0)
+            plan.existing = find_fixed_mixed_filament(config, {plan.components[1], plan.components[0]},
+                                                     {plan.ratios[1], plan.ratios[0]});
+    }
+    if (plan.existing < 0 && count + plan.additions.size() + 1 > size_t(EnforcerBlockerType::ExtruderMax))
+        throw std::runtime_error("There are not enough project slots for the sources and mixed filament.");
+    return plan;
+}
+
+// Run on the private project copy after physical rolls have been imported.
+// A virtual filament references physical slots and never acquires a stock identity.
+inline void append_mix(PresetBundle &bundle, const MixPlan &plan, const std::map<int, int> &moves)
+{
+    auto components = plan.components;
+    auto &config = bundle.project_config;
+    const size_t count = bundle.filament_presets.size();
+    const auto *colors = config.option<ConfigOptionStrings>("filament_colour");
+    std::vector<std::string> inputs;
+    for (auto &id : components) {
+        if (const auto moved = moves.find(int(id) - 1); moved != moves.end()) id = unsigned(moved->second + 1);
+        if (!colors || id == 0 || id > count || bundle.is_mixed_filament(id - 1))
+            throw std::runtime_error("A physical mixture source is missing from the project.");
+        inputs.push_back(colors->values.at(id - 1));
+    }
+    Project next{bundle.filament_presets, colors->values};
+    next.presets.push_back(next.presets.at(components.front() - 1));
+    next.colors.push_back(blend_color_multi(inputs, plan.ratios));
+    extend_project(bundle, next);
+    bundle.filament_presets.at(count) = next.presets.back();
+    config.option<ConfigOptionBools>("filament_is_mixed")->values.at(count) = true;
+    config.option<ConfigOptionStrings>("filament_mixed_components")->values.at(count) = format_mixed_components(components);
+    config.option<ConfigOptionStrings>("filament_mixed_sublayer_ratios")->values.at(count) = format_mixed_ratios(plan.ratios);
+    HaMaterialBinding::set(config, count, {}, count + 1);
 }
 
 // Stage only explicit mappings. Existing indices and unchecked materials remain

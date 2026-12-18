@@ -35,7 +35,12 @@ wxDECLARE_EVENT(EVT_DROPDOWN_ITEM_ACTION, wxCommandEvent);
 class DropDown : public PopupWindow
 {
 public:
-    struct SearchResult { int index; wxString label; };
+    struct SearchResult {
+        int index;
+        wxString label;
+        // A composite result acts on several items without selecting its display row.
+        std::function<void()> activate = {};
+    };
     struct Item
     {
         wxString text;

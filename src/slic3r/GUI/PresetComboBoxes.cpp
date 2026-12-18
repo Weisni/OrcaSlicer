@@ -80,6 +80,7 @@
 #include "ParamsDialog.hpp"
 #include "FilamentPickerDialog.hpp"
 #include "HaMaterialProvider.hpp"
+#include "libslic3r/HaProjectMaterialSync.hpp"
 #include "libslic3r/HaMaterialEditSlot.hpp"
 #include "ColorPickerDialog.hpp"
 #include "libslic3r/HaRainbowFilament.hpp"
@@ -1247,6 +1248,20 @@ wxString PlaterPresetComboBox::get_preset_name(const Preset& preset)
     return from_u8(preset.label(false));
 }
 
+// Keep the two inventory identities and their displayed order across popup dismissal.
+static auto mix_action(const FilamentPicker::Row &a, const FilamentPicker::Row &b, int first_percent)
+{
+    const auto source = [](const FilamentPicker::Row &row) {
+        return HaProjectMaterialSync::MixSource{into_u8(wxString(row.uuid)), into_u8(wxString(row.color)),
+                                                into_u8(wxString(row.material)), into_u8(wxString(row.slot)),
+                                                into_u8(wxString(row.profile))};
+    };
+    const HaProjectMaterialSync::MixRequest request{{source(a), source(b)}, first_percent};
+    return [request] {
+        wxGetApp().sidebar().sync_ha_material_demo(true, {}, -1, true, &request);
+    };
+}
+
 void PlaterPresetComboBox::configure_filament_search()
 {
     auto &drop = GetDropDown();
@@ -1268,9 +1283,8 @@ void PlaterPresetComboBox::configure_filament_search()
                            FilamentPicker::format(L"[$AmsSlot] [$MaterialName] [$MaterialId]", roll, labels);
                 };
                 const auto a = component(*row, match.first_percent), b = component(*other, 100 - match.first_percent);
-                // Each line selects only the leading physical component, never a virtual stock row.
-                results.push_back({row->index, prefix + L"A  " + a + L"  (+ " + b + L")"});
-                results.push_back({other->index, prefix + L"B  " + b + L"  (+ " + a + L")"});
+                results.push_back({row->index, _L("Add Mixed Filament") + " | " + wxString(prefix + a + L" + " + b),
+                                   mix_action(*row, *other, match.first_percent)});
                 continue;
             }
             wxString label = GetString(match.index);
@@ -1318,10 +1332,14 @@ void PlaterPresetComboBox::show_filament_filters(bool pick_color)
         const auto color = filament_color_picker_value(m_preset_bundle->project_config, m_filament_idx).primary;
         // A provider refresh can rebuild the list in the modal event loop.
         const auto rows = m_picker_rows;
-        int selected = -1;
+        FilamentPicker::Match selected{-1, {}, -1, {}};
         const auto result = edit_filament_filters(this, input, rows, from_u8(color), pick_color, selected);
         if (!self || !IsShownOnScreen()) return;
-        if (const auto *chosen = FilamentPicker::row_at(rows, selected)) {
+        if (const auto *chosen = FilamentPicker::row_at(rows, selected.index)) {
+            if (const auto *other = FilamentPicker::row_at(rows, selected.second)) {
+                mix_action(*chosen, *other, selected.first_percent)();
+                return;
+            }
             // Modal dialogs run an event loop. Resolve the original identity again after a refresh.
             const auto current = std::find_if(m_picker_rows.begin(), m_picker_rows.end(), [&](const auto &r) {
                 if (!chosen->uuid.empty()) return chosen->uuid == r.uuid;
