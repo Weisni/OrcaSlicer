@@ -84,6 +84,9 @@ See the [filament filters and display guide](docs/releases/2.5.35.md).
   Persist separate list and selection templates with a live sample.
 - [x] Verify the Windows test package, local regression suites and synthetic
   P2S High Flow selection. The fixture has 16 rolls and no physical printer.
+- [x] Add keyboard-driven fuzzy completion, per-field command hints and a
+  selectable result list. Rank two-roll predictions at a specified ratio
+  with the existing mixture model. Verify direct B2 selection in a test copy.
 - [ ] Review the final Windows preview with the user before release. Check
   additional display scales, supported platform builds and release CI.
 

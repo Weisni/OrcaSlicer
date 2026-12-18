@@ -1,6 +1,8 @@
 #include <catch2/catch_test_macros.hpp>
 #include "libslic3r/FilamentSearch.hpp"
 #include "libslic3r/FilamentPicker.hpp"
+#include "libslic3r/FilamentMixer.hpp"
+#include <string>
 #include <vector>
 
 using Slic3r::FilamentSearch;
@@ -135,4 +137,72 @@ TEST_CASE("Filament filters combine typed terms, physical constraints and stable
         CHECK_FALSE(parse(input).error.empty());
     const auto query = parse(L"petg brand:\"Bambu Lab\" @HT >33g <=500g #abcdef ~7.5");
     CHECK(parse(query.serialize()).serialize() == query.serialize());
+}
+
+TEST_CASE("Filter completions favor prefixes then partial and fuzzy words", "[FilamentSearch]")
+{
+    using Slic3r::FilamentPicker::suggestions;
+    const std::vector<std::wstring> values{L"pla", L"abs", L"asa", L"elegoo", L"pla silk"};
+    CHECK(suggestions(values, L"a") == std::vector<int>{1, 2});
+    CHECK(suggestions(values, L"goo") == std::vector<int>{3});
+    CHECK(suggestions(values, L"elgoo") == std::vector<int>{3});
+    CHECK(suggestions(values, L"pla") == std::vector<int>{0, 4});
+    CHECK(suggestions(values, L"silk pla") == std::vector<int>{4});
+    CHECK(suggestions(values, L"").size() == values.size());
+    CHECK(suggestions(values, L"xyz").empty());
+}
+
+TEST_CASE("Mix search compares both orientations and limits the predicted blend only", "[FilamentSearch]")
+{
+    using namespace Slic3r::FilamentPicker;
+    Row a;
+    a.index = 4;
+    a.slot = L"A1";
+    a.material = L"PLA";
+    a.color = L"#ffffff";
+    a.uuid = L"roll-a";
+    a.remaining_mg = 300000;
+    Row b = a;
+    b.index = 7;
+    b.slot = L"B2";
+    b.uuid = L"roll-b";
+    b.color = L"#000000";
+    b.remaining_mg = 100000;
+    Row copy = a;
+    copy.index = 8;
+    Row other = b;
+    other.index = 12;
+    other.material = L"PETG";
+    other.uuid = L"roll-c";
+    other.slot.clear();
+    Row profile = a;
+    profile.index = 15;
+    profile.slot.clear();
+    profile.uuid.clear();
+    const std::vector<Row> rows{a, b, copy, other, profile};
+    CHECK(row_at(rows, 7) == &rows[1]);
+    CHECK_FALSE(row_at(rows, 5));
+    const auto both = find(rows, parse(L"#ffffff mix:70/30"));
+    REQUIRE(both.size() == 2);
+    CHECK(both.front().distance < both.back().distance);
+    CHECK(both.front().index == both.back().second);
+    CHECK(both.front().second == both.back().index);
+    const auto target = Slic3r::blend_color_multi({"#000000", "#FFFFFF"}, {70, 30});
+    const auto exact = parse(std::wstring(target.begin(), target.end()) + L" mix:70/30 ~0");
+    CHECK(parse(exact.serialize()).mix == L"70/30");
+    CHECK(parse(L"pla #123456 mix:70:30").serialize() == L"pla #123456 mix:70/30");
+    const auto result = find(rows, exact);
+    REQUIRE(result.size() == 1);
+    CHECK(result.front().index == 7);
+    CHECK(result.front().second == 4);
+    CHECK(result.front().distance == 0.);
+    CHECK(find(rows, parse(L"#ffffff mix:50/50")).size() == 1);
+    CHECK(find(rows, parse(L"#ffffff mix:50/50 >100g")).empty());
+    b.rainbow = true;
+    CHECK(find({a,b}, exact).empty());
+    b.rainbow = false;
+    b.remaining_mg = 0;
+    CHECK(find({a,b}, exact).empty());
+    for (auto *bad : {L"mix:50/50", L"#112233 mix:09/91", L"#112233 mix:50/40", L"#112233 mix:7//30", L"#112233 mix:"})
+        CHECK_FALSE(parse(bad).error.empty());
 }

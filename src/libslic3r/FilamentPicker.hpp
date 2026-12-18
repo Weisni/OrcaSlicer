@@ -37,6 +37,7 @@ struct Query {
     std::wstring words, material, manufacturer, availability, position, profile, color_type, compatible;
     std::wstring minimum, maximum, color, tolerance;
     bool include_minimum = true, include_maximum = true;
+    std::wstring mix;
     std::wstring error;
     std::wstring serialize() const;
 };
@@ -44,8 +45,14 @@ struct Query {
 struct Match {
     int index;
     std::optional<double> distance;
+    int second = -1;
+    std::wstring predicted;
+
 };
 
+// The UI passes case-folded strings. Short choices prefer prefixes over substrings.
+std::vector<int> suggestions(const std::vector<std::wstring> &choices, const std::wstring &input);
+const Row *row_at(const std::vector<Row> &rows, int index);
 std::wstring invalid_field(const std::wstring &pattern);
 std::wstring format(const std::wstring &pattern, const Row &row, const Labels &labels,
                     std::optional<double> distance = {});

@@ -1258,8 +1258,21 @@ void PlaterPresetComboBox::configure_filament_search()
         const auto labels = filament_labels();
         for (const auto &match : FilamentPicker::find(m_picker_rows, query)) {
             // Rows were appended in combo order. Never use a sorted result position for selection.
-            const auto row = std::lower_bound(m_picker_rows.begin(), m_picker_rows.end(), match.index,
-                                              [](const auto &r, int index) { return r.index < index; });
+            const auto *row = FilamentPicker::row_at(m_picker_rows, match.index);
+            if (!row) continue;
+            if (const auto *other = FilamentPicker::row_at(m_picker_rows, match.second)) {
+                const auto prefix = FilamentPicker::format(L"[$ColorDistance]", *row, labels, match.distance) +
+                                    L" | " + match.predicted + L" | ";
+                const auto component = [&](const auto &roll, size_t offset) {
+                    return query.mix.substr(offset, 2) + L"% " +
+                           FilamentPicker::format(L"[$AmsSlot] [$MaterialName] [$MaterialId]", roll, labels);
+                };
+                const auto a = component(*row, 0), b = component(*other, 3);
+                // Each line selects only the leading physical component, never a virtual stock row.
+                results.push_back({row->index, prefix + L"A  " + a + L"  (+ " + b + L")"});
+                results.push_back({other->index, prefix + L"B  " + b + L"  (+ " + a + L")"});
+                continue;
+            }
             wxString label = GetString(match.index);
             if (!row->uuid.empty())
                 label = FilamentPicker::format(pattern, *row, labels, match.distance);
@@ -1305,11 +1318,22 @@ void PlaterPresetComboBox::show_filament_filters(bool pick_color)
         const auto color = filament_color_picker_value(m_preset_bundle->project_config, m_filament_idx).primary;
         // A provider refresh can rebuild the list in the modal event loop.
         const auto rows = m_picker_rows;
-        const auto result = edit_filament_filters(this, input, rows, from_u8(color), pick_color);
-        if (self && IsShownOnScreen()) {
-            ForceDropdownOpen();
-            GetDropDown().SetSearchValue(result.value_or(input));
+        int selected = -1;
+        const auto result = edit_filament_filters(this, input, rows, from_u8(color), pick_color, selected);
+        if (!self || !IsShownOnScreen()) return;
+        if (const auto *chosen = FilamentPicker::row_at(rows, selected)) {
+            // Modal dialogs run an event loop. Resolve the original identity again after a refresh.
+            const auto current = std::find_if(m_picker_rows.begin(), m_picker_rows.end(), [&](const auto &r) {
+                if (!chosen->uuid.empty()) return chosen->uuid == r.uuid;
+                return r.uuid.empty() && r.slot == chosen->slot && r.profile == chosen->profile && r.color == chosen->color;
+            });
+            if (current != m_picker_rows.end()) {
+                SelectAndNotify(current->index);
+                return;
+            }
         }
+        ForceDropdownOpen();
+        GetDropDown().SetSearchValue(result.value_or(input));
     });
 }
 

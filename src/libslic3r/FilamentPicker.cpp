@@ -1,5 +1,6 @@
 #include "FilamentPicker.hpp"
 #include "FilamentSearch.hpp"
+#include "FilamentMixer.hpp"
 #include "TextureToColor/ColorUtils.hpp"
 
 #include <algorithm>
@@ -97,7 +98,67 @@ std::wstring field_value(const std::wstring &field, const Row &row, const Labels
     if (field == L"ProfileAvailable") return row.assigned ? labels.yes : labels.no;
     return {};
 }
+
+// Mixed Filament accepts integer percentages with a minimum share of 10%.
+int first_share(const std::wstring &mix)
+{
+    if (mix.size() != 5 || mix[2] != L'/' ||
+        (mix.substr(0, 2) + mix.substr(3)).find_first_not_of(L"0123456789") != std::wstring::npos)
+        return 0;
+    const int first = std::stoi(mix.substr(0, 2));
+    return first >= 10 && first <= 90 && first + std::stoi(mix.substr(3)) == 100 ? first : 0;
+}
+
+std::vector<Match> recipes(const std::vector<const Row *> &rolls, const RGB &target, int first,
+                           std::optional<double> limit)
+{
+    std::vector<Match> result;
+    const auto compare = [&](const Row &a, const Row &b) {
+        // Use the slicer's measured blend lookup and pigment model. Never average sRGB channels.
+        const auto color = blend_color_multi({std::string(a.color.begin(), a.color.end()),
+                                              std::string(b.color.begin(), b.color.end())}, {first, 100 - first});
+        const std::wstring predicted(color.begin(), color.end());
+        if (!valid_color(predicted)) return;
+        const double delta = tex2color::color_utils::calc_rgb_color_difference_by_ciede2000(target, rgb(predicted));
+        if (std::isfinite(delta) && (!limit || delta <= *limit))
+            result.push_back({a.index, delta, b.index, predicted});
+    };
+    for (size_t i = 0; i < rolls.size(); ++i)
+        for (size_t j = i + 1; j < rolls.size(); ++j) {
+            const auto &a = *rolls[i];
+            const auto &b = *rolls[j];
+            if (lower(a.material) != lower(b.material) || (!a.slot.empty() && a.slot == b.slot)) continue;
+            compare(a, b);
+            if (first != 50) compare(b, a);
+        }
+    return result;
+}
 } // namespace
+
+const Row *row_at(const std::vector<Row> &rows, int index)
+{
+    const auto it = std::lower_bound(rows.begin(), rows.end(), index,
+                                     [](const Row &r, int id) { return r.index < id; });
+    return it != rows.end() && it->index == index ? &*it : nullptr;
+}
+
+std::vector<int> suggestions(const std::vector<std::wstring> &choices, const std::wstring &input)
+{
+    std::vector<int> exact, prefix, partial, fuzzy;
+    const FilamentSearch terms(input);
+    for (int i = 0; i < int(choices.size()); ++i) {
+        const auto &value = choices[i];
+        if (value == input) exact.push_back(i);
+        else if (value.find(input) == 0) prefix.push_back(i);
+        else if (value.find(input) != std::wstring::npos) partial.push_back(i);
+        else if (terms.matches(value)) fuzzy.push_back(i);
+    }
+    exact.insert(exact.end(), prefix.begin(), prefix.end());
+    if (input.size() == 1 && !exact.empty()) return exact;
+    exact.insert(exact.end(), partial.begin(), partial.end());
+    exact.insert(exact.end(), fuzzy.begin(), fuzzy.end());
+    return exact;
+}
 
 bool valid_color(const std::wstring &color)
 {
@@ -213,6 +274,10 @@ Query parse(const std::wstring &input)
             }
             if (value.empty()) fail();
             (key.front() == L't' ? q.material : q.manufacturer) = value;
+        } else if (key.find(L"mix:") == 0) {
+            q.mix = key.substr(4);
+            std::replace(q.mix.begin(), q.mix.end(), L':', L'/');
+            if (!first_share(q.mix)) fail();
         } else if (key == L"profile:yes" || key == L"profile:no") {
             q.profile = key.substr(8);
         } else if (key == L"compatible:yes" || key == L"compatible:no") {
@@ -224,6 +289,7 @@ Query parse(const std::wstring &input)
             q.words += token;
         }
     }
+    if (!q.mix.empty() && q.color.empty()) q.error = L"#RRGGBB";
     if (q.color.empty() && !q.tolerance.empty()) q.error = L"~" + q.tolerance;
     if (!q.minimum.empty() && !q.maximum.empty() && number(q.minimum) > number(q.maximum))
         q.error = L">" + q.minimum + L" <" + q.maximum;
@@ -247,6 +313,7 @@ std::wstring Query::serialize() const
     if (!compatible.empty()) add(L"compatible:" + compatible);
     if (!color_type.empty()) add(L"color:" + color_type);
     if (!color.empty()) add(color);
+    if (!mix.empty()) add(L"mix:" + mix);
     if (!tolerance.empty()) add(L"~" + tolerance);
     return result;
 }
@@ -257,6 +324,9 @@ std::vector<Match> find(const std::vector<Row> &rows, const Query &q)
     if (!q.error.empty()) return result;
     const auto lo = number(q.minimum), hi = number(q.maximum), limit = number(q.tolerance);
     const auto target = valid_color(q.color) ? std::optional<RGB>(rgb(q.color)) : std::nullopt;
+    const int first = first_share(q.mix);
+    if (!q.mix.empty() && (!first || !target)) return result;
+    std::vector<const Row *> rolls;
     const FilamentSearch terms(q.words);
     std::set<std::wstring> seen;
     for (const auto &row : rows) {
@@ -278,10 +348,17 @@ std::vector<Match> find(const std::vector<Row> &rows, const Query &q)
             if (hi && (q.include_maximum ? grams > *hi : grams >= *hi)) continue;
         }
         if (!terms.matches(row.search_text, lower(row.uuid))) continue;
+        if (first) {
+            if (row.physical() && !row.material.empty() && row.color_type() == L"solid" &&
+                valid_color(row.color) && (!row.remaining_mg || *row.remaining_mg > 0))
+                rolls.push_back(&row);
+            continue;
+        }
         const auto delta = target ? color_distance(*target, row) : std::nullopt;
         if (limit && (!delta || *delta > *limit)) continue;
-        result.push_back({row.index, delta});
+        result.push_back({row.index, delta, -1, {}});
     }
+    if (first) result = recipes(rolls, *target, first, limit);
     if (target)
         std::stable_sort(result.begin(), result.end(), [](const Match &a, const Match &b) {
             return a.distance && (!b.distance || *a.distance < *b.distance);

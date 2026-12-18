@@ -190,3 +190,8 @@ Source: user instructions and the root `AGENTS.md`, recorded 2026-09-24.
   Preserve configurable list and selection formats, remaining weight and
   short ID in the default, and show closest known colors first when a target
   color is given. Validate with isolated data before a user preview.
+
+- Make filament filter fields editable with keyboard-driven fuzzy suggestions.
+  Show each field's query syntax, a live count and selectable results together.
+  Keep mixed-color suggestions tied to their physical source identities and
+  label the predicted result separately from measured print output.

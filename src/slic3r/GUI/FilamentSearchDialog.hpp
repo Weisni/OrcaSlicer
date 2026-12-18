@@ -15,5 +15,5 @@ std::wstring filament_format(bool selected);
 bool edit_filament_formats(wxWindow *parent);
 std::optional<wxString> edit_filament_filters(wxWindow *parent, const wxString &input,
                                              const std::vector<FilamentPicker::Row> &rows,
-                                             const wxString &project_color, bool pick_color);
+                                             const wxString &project_color, bool pick_color, int &selected_index);
 } // namespace Slic3r::GUI
