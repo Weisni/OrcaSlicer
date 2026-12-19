@@ -99,6 +99,8 @@ public:
     Slic3r::HaJobPreheat::DispatchGuard m_ha_dispatch_guard;
     bool m_ha_preheat_cancelled = false;
     bool m_ha_prepared = false;
+    bool m_ha_reservation_rejected = false;
+    bool m_ha_upload_review = false;
     bool m_ha_outcome_recorded = false;
     InventoryBambuBaseline m_inventory_bambu_baseline;
 

@@ -749,7 +749,8 @@ class Provider:
                 db.execute('INSERT INTO provider_dispatch VALUES (?,?,?,?,?,?)',(ident,physical,'prepared',print_name,json.dumps(bindings),stamp()))
                 result=dict(job_uuid=ident,status='prepared',printer_id=physical)
             elif command=='dispatch_result':
-                if set(data)!={'outcome'} or data['outcome'] not in ('accepted','rejected','uncertain'):raise ValueError('Invalid dispatch outcome')
+                from .upload_review import validate_result
+                validate_result(data)
                 if not intent or intent['status'] not in ('prepared','observing','terminal'):raise Conflict('Dispatch outcome is already recorded or no intent exists')
                 if intent['status']!='prepared':
                     if data['outcome']=='rejected':raise Conflict('Printer observation already confirms the dispatch')
@@ -772,6 +773,8 @@ class Provider:
                 db.execute("UPDATE bridge SET data=? WHERE id='native'",(json.dumps(bundle),))
                 result=dict(job_uuid=ident,status=intent['status'],printer_id=intent['printer_id'])
             else:raise ValueError('Unknown provider job command')
+            if command == 'dispatch_result' and 'failure' in data:
+                self.event(db, 'provider_upload_error', dict(uuid=ident, **data['failure']))
             self.event(db,'provider_job',dict(job_uuid=ident,command=command,result=result))
             db.execute('INSERT INTO receipts VALUES (?,?,?)',(key,digest(fingerprint),json.dumps(result)))
             snapshot=self.snapshot(db);snapshot['provider_job']=result

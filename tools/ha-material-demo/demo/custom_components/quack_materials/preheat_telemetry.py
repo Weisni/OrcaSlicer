@@ -159,6 +159,8 @@ class PreheatTelemetry:
         self._received_at = None
         self._door_closed = None
         self._door_open_count = 0
+        self._idle_epoch = 0
+        self._print_fields = {}
         self._model = self._original = self._wrapper = None
         self._had_instance_method = False
         self._attach_reason = 'not_attached'
@@ -174,6 +176,8 @@ class PreheatTelemetry:
         self._refresh_pending = False
 
     def _invalidate(self):
+        self._idle_epoch += 1
+        self._print_fields.clear()
         self._values.clear()
         self._observations.clear()
         self._base_valid = False
@@ -206,6 +210,16 @@ class PreheatTelemetry:
                     raise ValueError('Invalid receive clock')
                 if msg == 1 and (self._received_at is None or not 0 <= now - self._received_at <= 30):
                     raise ValueError('Delta baseline expired; require a fresh full frame')
+                # Preserve even brief activity between two coordinator ticks.
+                from .upload_review import MAX_GAP
+                if self._received_at is None or not 0 <= now - self._received_at <= MAX_GAP:
+                    self._idle_epoch += 1
+                for field in ('subtask_id', 'task_id', 'subtask_name', 'mc_percent', 'layer_num'):
+                    if field in data:
+                        if field in self._print_fields and self._print_fields[field] != data[field]:
+                            self._idle_epoch += 1
+                        self._print_fields[field] = data[field]
+                previous_status = self._values.get('status')
                 self._received_at = now
                 if msg == 0:
                     self._values = values
@@ -215,6 +229,10 @@ class PreheatTelemetry:
                     if any(name in data and data[name] is None for name in ('stat', 'cfg')):
                         raise ValueError('Unknown safety flags')
                     self._values.update(values)
+                if (not self._base_valid or self._values.get('status') != previous_status
+                        or self._values.get('status') not in ('idle', 'finish', 'failed')
+                        or self._values.get('current_stage') != 255 or self._values.get('maintenance_mode')):
+                    self._idle_epoch += 1
                 door_closed = self._values.get('door_closed')
                 if door_closed is False and self._door_closed is not False:
                     self._door_open_count += 1
@@ -231,7 +249,7 @@ class PreheatTelemetry:
         """Return a stable copy; reading cannot renew packet timestamps."""
         with self._lock:
             attached = self._model is not None and self._model.print_update is self._wrapper
-            diagnostic = {'attached': attached,
+            diagnostic = {'attached': attached, 'idle_epoch': self._idle_epoch,
                 'attach_reason': self._attach_reason if attached or self._attach_reason != 'attached' else 'hook_replaced',
                 'last_received_at': self._last_received_at, 'last_command': self._last_command,
                 'decode_error': self._decode_error, 'packet_keys': list(self._packet_keys),

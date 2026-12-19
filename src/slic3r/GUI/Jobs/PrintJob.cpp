@@ -2,6 +2,8 @@
 #include "slic3r/GUI/HaJobPreheat.hpp"
 #include "PrintJob.hpp"
 #include "PrintJobPreheat.hpp"
+#include "libslic3r/HaDispatchFailure.hpp"
+#include <atomic>
 #include "libslic3r/MTUtils.hpp"
 #include "libslic3r/Model.hpp"
 #include "libslic3r/PresetBundle.hpp"
@@ -681,13 +683,17 @@ void PrintJob::process(Ctl &ctl)
     bool is_try_lan_mode = false;
     bool is_try_lan_mode_failed = false;
 
-    auto update_fn = [this, &ctl,
+    std::atomic<bool> start_possible{false};
+    auto update_fn = [this, &ctl, &start_possible,
         &is_try_lan_mode,
         &is_try_lan_mode_failed,
         &msg,
         &curr_percent,
         StagePercentPoint
     ](int stage, int code, std::string info) {
+                        if (stage == PrintingStageSending || stage == PrintingStageWaitPrinter ||
+                            stage == PrintingStageFinished || stage == PrintingStageWaiting)
+                            start_possible = true;
 
                         if (stage == SendingPrintJobStage::PrintingStageCreate && !is_try_lan_mode_failed) {
                             if (this->connection_type == "lan") {
@@ -851,7 +857,14 @@ void PrintJob::process(Ctl &ctl)
         if (m_ha_ticket && m_ha_ticket->without_stock_tracking()) {
             if (params.project_name.empty())
                 throw std::runtime_error("The stockless print attempt requires a transport print name");
-            HaMaterialPrint::reserve_without_stock(*m_ha_ticket,params.project_name,m_inventory_job_id);
+            try {
+                HaMaterialPrint::reserve_without_stock(*m_ha_ticket,params.project_name,m_inventory_job_id);
+            } catch (const HaInventoryRequestError &error) {
+                // A definite refusal has no reservation to compensate. Keep
+                // the existing reconciliation path on transport uncertainty.
+                m_ha_reservation_rejected = error.status == 400 || error.status == 409;
+                throw;
+            }
         }
         if (Slic3r::HaJobPreheat::use_server(bool(m_ha_ticket),HaMaterialProvider::snapshot())) {
             const bool enabled = wxGetApp().app_config->get_bool("passive_chamber_preheat") &&
@@ -892,6 +905,8 @@ void PrintJob::process(Ctl &ctl)
                     HaMaterialPrint::before_dispatch(*m_ha_ticket,m_inventory_job_id,params.project_name,preheat,
                         [this] { m_ha_dispatch_guard.begin_claim(); });
                     m_ha_prepared = true;
+                    m_ha_upload_review = HaMaterialProvider::snapshot()
+                        .value("capabilities", nlohmann::json::object()).value("upload_review_v1", false);
                     m_ha_dispatch_guard.confirm_claim();
                 }).get();
             } catch (const HaInventoryRequestError& error) {
@@ -1061,10 +1076,12 @@ void PrintJob::process(Ctl &ctl)
     }
 
     if (m_ha_ticket && m_ha_prepared) {
-        const std::string outcome = result >= 0 ? "accepted" :
-            (m_inventory_dispatch_attempted ? "uncertain" : "rejected");
+        const auto report = HaDispatchFailure::report(result, m_inventory_dispatch_attempted,
+            m_ha_upload_review, start_possible.load() || !m_ha_external_job_id.empty() ||
+            m_print_type == "from_sdcard_view");
+        const auto outcome = report.at("outcome").get<std::string>();
         try {
-            HaMaterialPrint::dispatch_result(m_inventory_job_id,outcome);
+            HaInventoryAuthority::provider_job("dispatch_result", m_inventory_job_id, report);
             m_ha_outcome_recorded = true;
         } catch (const std::exception &error) {
             // The authority helper keeps a durable bookkeeping receipt; never resend a print.
@@ -1185,11 +1202,11 @@ void PrintJob::finalize(bool canceled, std::exception_ptr &eptr) {
             // recovery can replay only bookkeeping, never a physical print.
             try { wxGetApp().filament_inventory().store().mark_needs_review(m_inventory_job_id); }
             catch (const std::exception &error) { BOOST_LOG_TRIVIAL(error) << "HA claim requires review; reservation retained: " << error.what(); }
-        } else if (m_ha_preheat && !m_ha_preheat_cancelled) {
+        } else if (!m_ha_prepared && m_ha_preheat && !m_ha_preheat_cancelled) {
             // Interrupted warm-up remains a reserved attempt for explicit HA
             // review/retry. Marking its inventory state here would revoke it.
             BOOST_LOG_TRIVIAL(warning) << "HA preheat requires review; reservation retained";
-        } else if (!m_ha_prepared) {
+        } else if (!m_ha_prepared && !m_ha_reservation_rejected) {
             try {
                 HaMaterialPrint::release_before_dispatch(*m_ha_ticket,m_inventory_job_id);
             } catch (const std::exception &error) {

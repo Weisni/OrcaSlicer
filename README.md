@@ -883,3 +883,8 @@ project copies. See the [updated local handoff](docs/QUACK_BETA_LOCAL_TEST_2026-
   The actual packaging-block fixture fails before and passes after correction.
 - [x] Use authenticated release-ID lookup for subsequent draft uploads.
   GitHub's by-tag endpoint can return 404 for an unpublished draft.
+## Pre-start upload recovery (2026-12-18)
+
+- The Windows patch on 2.5.35 and the accompanying Quack Materials provider support `upload_review_v1`. After a confirmed prepare, the client can add `failure: {phase: "before_start", code: -4020}` to an uncertain dispatch result. The request keeps the existing receipt and job identity. A refusal to reserve a stockless attempt no longer triggers another release request.
+- The paired HA observer must see continuous idle telemetry through the transfer and at least 15 seconds after the error. A later coordinator tick can discard only that unobserved, unsettled attempt. Progress, a task binding, a new attempt, an interruption, a restart or an ambiguous delivery keeps the review path. No physical retry is sent.
+- Tested the Windows Release build, the dispatch classifier, HA SQLite fixtures and a local test export. Legacy clients remain conservative. A real network failure is still a field check. Keep these changes in the next release and verify the corresponding HA storage adapter separately.

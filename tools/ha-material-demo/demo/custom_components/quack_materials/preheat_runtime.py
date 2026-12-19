@@ -23,6 +23,7 @@ class PreheatRuntime:
         self._cancel_timer = None
         self._published_signature = ()
         self._claim_veto = True
+        self._upload_review = None
         self.physical = settings.get('provider_printer_id')
         self.telemetry = PreheatTelemetry(hass, self.physical)
         status = settings.get('printer_state_entity', '')
@@ -152,6 +153,11 @@ class PreheatRuntime:
     async def tick(self, *_):
         async with self.lock:
             await self._tick_locked()
+            if self._upload_review and not self.stopped:
+                review = self._upload_review
+                if await self.hass.async_add_executor_job(
+                        review.check, self.store, self._observation(), self._claim_observation):
+                    self._upload_review = None
             summaries = await self.hass.async_add_executor_job(self.core.summaries) if self.enabled else []
             signature = tuple((row['job_uuid'], row['phase'], row['reason'], row['version']) for row in summaries)
             changed = signature != self._published_signature
@@ -237,7 +243,21 @@ class PreheatRuntime:
                 for summary in self.core.summaries(active_only=True):
                     self.core.status(summary['job_uuid'], observation)
                 return result
-            return await self.hass.async_add_executor_job(commit)
+            # Never (re)arm from an old receipt or after a restart. The hold
+            # itself is durable even if HA stops during the observation window.
+            command = data.get('command') if action == 'provider_job' and isinstance(data, dict) else None
+            watch = command in ('prepare_print', 'dispatch_result')
+            replay = watch and await self.hass.async_add_executor_job(
+                self.store.provider_request_recorded, action, data)
+            result = await self.hass.async_add_executor_job(commit)
+            if watch and not replay:
+                from .upload_review import UploadReview
+                status = result['provider_job']['status']
+                if command == 'prepare_print' and status == 'prepared':
+                    self._upload_review = UploadReview.begin(data['job_uuid'], self.physical, observation)
+                elif command == 'dispatch_result' and self._upload_review:
+                    self._upload_review.report(data['job_uuid'], data['data'], status, self._observation())
+            return result
 
     async def stop(self, *_):
         self.stopped = True

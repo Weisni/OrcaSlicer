@@ -201,3 +201,6 @@ Source: user instructions and the root `AGENTS.md`, recorded 2026-09-24.
 - Selecting a mixture adds the entire recipe to the project. Reuse matching
   physical source slots and add missing rolls before creating the virtual
   filament. Preserve the existing assignments and avoid duplicate mixtures.
+
+## Print upload recovery
+- When handling a failed QuackSlicer upload, automatically release only the matching proven pre-start failure after at least 15 seconds of continuous fresh paired idle telemetry. Preserve unknown consumption and review on ambiguity, interruptions or any sign of a printer start. Keep retry user-initiated. Never send a physical retry from receipt reconciliation.

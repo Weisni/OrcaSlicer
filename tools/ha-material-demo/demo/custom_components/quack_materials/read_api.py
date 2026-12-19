@@ -45,6 +45,8 @@ def _capabilities(snapshot):
     enabled = snapshot.get('stockless_print_enabled')
     if enabled is True or enabled is None and snapshot.get('capabilities', {}).get('stockless_print_v1') is True:
         capabilities['stockless_print_v1'] = True
+    if capabilities.get('job_preheat_v1'):
+        capabilities['upload_review_v1'] = True
     return capabilities
 
 

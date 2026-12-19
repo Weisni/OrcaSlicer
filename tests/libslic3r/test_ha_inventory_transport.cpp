@@ -408,3 +408,23 @@ TEST_CASE("Only definitive early cancel row CAS rejection can rebuild the saved 
     projected["state"] = "printing";
     CHECK_THROWS(refreshed_discard_delta(snapshot,row,"reserve",saved));
 }
+
+#include "libslic3r/HaDispatchFailure.hpp"
+
+TEST_CASE("HA upload evidence is restricted to known pre-start failures", "[ha][dispatch]")
+{
+    using Slic3r::HaDispatchFailure::report;
+    const Json uncertain = {{"outcome", "uncertain"}};
+    for (int code : {-4020, -2130, -4010, -2040, -3090, -2100, -3070}) {
+        auto body = report(code, true, true, false);
+        CHECK(body.at("outcome") == "uncertain");
+        CHECK(body.at("failure").at("phase") == "before_start");
+        CHECK(body.at("failure").at("code") == code);
+        CHECK(report(code, true, false, false) == uncertain);
+        CHECK(report(code, true, true, true) == uncertain);
+    }
+    for (int code : {-4030, -5010, -2060, -3130, -1, -99999})
+        CHECK(report(code, true, true, false) == uncertain);
+    CHECK(report(0, true, true, false).at("outcome") == "accepted");
+    CHECK(report(-1, false, true, false).at("outcome") == "rejected");
+}
