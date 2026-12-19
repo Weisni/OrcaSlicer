@@ -20,7 +20,6 @@ inline std::string endpoint() { return wxGetApp().app_config->get("ha_material_d
 
 struct State {
     std::mutex mutex;
-    std::recursive_mutex refresh_mutex;
     bool refreshing = false;
     std::string endpoint, local_baseline;
     Json snapshot;
@@ -29,6 +28,33 @@ struct State {
     std::string acknowledged_generation;
 };
 inline State &state() { static State value; return value; }
+
+// Explicit operations must retain ordering (including durable dispatch
+// receipts). If a worker owns the inventory, wait through the cancellable
+// foreground event loop. Automatic refreshes use try_authority() only.
+inline FilamentInventoryService::AuthorityLock acquire_authority(bool *cancel_after_journal = nullptr)
+{
+    auto lock = wxGetApp().filament_inventory().try_authority();
+    if (lock) return lock;
+    if (!wxIsMainThread()) {
+        lock.lock();
+        return lock;
+    }
+    do {
+        const bool cancelled = HaNetworkOperation::run([mutex = lock.mutex(), durable = cancel_after_journal != nullptr](const auto& cancelled) {
+            std::unique_lock<std::recursive_timed_mutex> wait(*mutex, std::defer_lock);
+            while (!wait.try_lock_for(std::chrono::milliseconds(50)))
+                if (!durable && cancelled()) return true;
+            return cancelled();
+        });
+        if (cancelled) {
+            if (!cancel_after_journal) throw std::runtime_error("Home Assistant operation cancelled");
+            *cancel_after_journal = true;
+        }
+        // A mutex must be acquired and released on the same thread.
+    } while (!lock.try_lock());
+    return lock;
+}
 inline std::string journal(const std::string &kind) { return data_dir() + "/ha-authority-" + kind + "-pending.json"; }
 inline std::string key() { return "quack-authority:" + std::to_string(std::chrono::high_resolution_clock::now().time_since_epoch().count()); }
 
@@ -227,6 +253,7 @@ inline Json fetch_refresh(const std::string &url, const std::string &token)
 
 inline void attach()
 {
+    auto operation = acquire_authority();
     auto &service = wxGetApp().filament_inventory();
     auto &store = service.store();
     if (!enabled()) {
@@ -295,7 +322,7 @@ inline void attach()
 
 inline Json refresh(const Json &supplied, bool allow_network = true)
 {
-    std::lock_guard<std::recursive_mutex> serialize(state().refresh_mutex);
+    auto serialize = acquire_authority();
     attach();
     if (!enabled()) return supplied;
     validate_ha_material_snapshot(supplied);
@@ -433,6 +460,7 @@ inline Json refresh(const Json &supplied, bool allow_network = true)
     if (snapshot.at("native_bundle") != acknowledgement.at("_expected_local")) {
         preserve_original_inventory(url, before);
         store.import_authoritative_ha_bundle(snapshot.at("native_bundle").dump(), acknowledgement.dump());
+        wxGetApp().filament_inventory().notify_import();
     } else {
         acknowledgement.erase("_expected_local");
         store.save_ha_demo_sync_state(acknowledgement.dump());
@@ -458,7 +486,7 @@ inline Json refresh(const Json &supplied, bool allow_network = true)
 
 inline void refresh_current()
 {
-    std::lock_guard<std::recursive_mutex> serialize(state().refresh_mutex);
+    auto serialize = acquire_authority();
     attach();
     if (!enabled()) return;
     Json current;
@@ -510,7 +538,8 @@ std::optional<FilamentInventory::PrintJob> reserve_before_dispatch(const std::st
 
 inline Json provider_job(const std::string &command, const std::string &job_uuid, const Json &data)
 {
-    std::lock_guard<std::recursive_mutex> serialize(state().refresh_mutex);
+    bool cancelled = false;
+    auto serialize = acquire_authority(command == "dispatch_result" ? &cancelled : nullptr);
     if (!enabled()) throw std::runtime_error("Select Home Assistant as the inventory authority first");
     attach();
     Json response;
@@ -527,6 +556,7 @@ inline Json provider_job(const std::string &command, const std::string &job_uuid
         // Retain the actual dispatch outcome BEFORE any HTTP call can fail.
         requests.push_back(payload);
         save_job_queue(url, requests);
+        if (cancelled) throw std::runtime_error("Dispatch outcome retained for HA reconciliation");
         for (size_t index = 0; index < requests.size(); ++index)
             try { response = send(url, "provider_job", requests.at(index)); }
             catch (const HaInventoryRequestError &error) {

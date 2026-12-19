@@ -1,10 +1,12 @@
 #include <catch2/catch_all.hpp>
 
 #include <memory>
+#include <future>
 
 #include <boost/filesystem.hpp>
 
 #include "libslic3r/FilamentInventory.hpp"
+#include "libslic3r/HaMaterialAsyncRefresh.hpp"
 #include "slic3r/GUI/FilamentInventoryService.hpp"
 
 namespace fs = boost::filesystem;
@@ -59,6 +61,58 @@ FilamentInventoryService::BambuStatusSnapshot status(
 }
 
 } // namespace
+
+TEST_CASE("A stalled HA request defers GUI publication and preserves queued printer transitions",
+          "[FilamentInventoryService][HaMaterialRefresh][Regression]")
+{
+    using namespace std::chrono_literals;
+    TemporaryInventoryService inventory;
+    auto &service = *inventory.service;
+    auto &store = service.store();
+    const auto spool = store.create_spool(service_spool_input("HA stall"));
+    const auto job = store.reserve_job(service_job_input("ha:blocked"), {{spool.id, 0, 100'000}});
+    service.mark_bambu_dispatch_accepted(job.id, "printer-1", status("IDLE"), status("IDLE"));
+    service.wait_for_idle();
+
+    Slic3r::HaMaterialRefresh::AsyncRefresh worker;
+    REQUIRE(worker.start("source", [](const auto &) { return nlohmann::json{{"revision", 2}}; }));
+    while (!worker.ready()) std::this_thread::yield();
+    std::promise<void> entered, resume;
+    auto released = resume.get_future();
+    int fetches = 0;
+    bool timed_out = false;
+    service.set_authority_refresher([&] {
+        if (++fetches == 1) {
+            entered.set_value();
+            timed_out = released.wait_for(5s) != std::future_status::ready;
+        }
+    });
+    service.observe_bambu_status(status("RUNNING"));
+    const bool running = entered.get_future().wait_for(5s) == std::future_status::ready;
+    int deferred = 0;
+    for (int i = 0; i < 1000; ++i) {
+        if (auto lease = service.try_authority()) worker.take("source");
+        else ++deferred;
+        service.observe_bambu_status(status("RUNNING"));
+    }
+    service.observe_bambu_status(status("PAUSE"));
+    service.observe_bambu_status(status("FINISH"));
+    resume.set_value();
+    service.wait_for_idle();
+    service.set_authority_refresher({});
+    REQUIRE(running);
+    CHECK_FALSE(timed_out);
+    CHECK(deferred == 1000);
+    CHECK(fetches == 4);
+    auto lease = service.try_authority();
+    REQUIRE(lease.owns_lock());
+    auto result = worker.take("source");
+    REQUIRE(result.has_value());
+    CHECK(result->data.at("revision") == 2);
+    CHECK_FALSE(worker.take("source").has_value());
+    CHECK(store.get_job(job.id).state == JobState::completed);
+    CHECK(store.get_spool(spool.id).current_weight_mg == 400'000);
+}
 
 TEST_CASE("Bambu completion commits an observed print without an external job id",
           "[FilamentInventory][BambuLifecycle]")

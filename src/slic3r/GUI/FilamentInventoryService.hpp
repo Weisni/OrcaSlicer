@@ -8,6 +8,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <thread>
 
@@ -33,6 +34,11 @@ public:
 
     FilamentInventory::Store &store();
     void set_authority_refresher(std::function<void()> refresh);
+    // Take this before touching Store or the HA snapshot. Automatic GUI work
+    // must defer the entire operation, including consuming a ready future.
+    using AuthorityLock = std::unique_lock<std::recursive_timed_mutex>;
+    AuthorityLock try_authority() { return AuthorityLock(m_authority_mutex, std::try_to_lock); }
+    void notify_import() { m_revision.fetch_add(1, std::memory_order_release); }
     std::uint64_t revision() const noexcept
     {
         return m_revision.load(std::memory_order_acquire);
@@ -53,17 +59,19 @@ public:
 private:
     using Task = std::function<void(FilamentInventory::Store &)>;
 
-    void enqueue(Task task);
+    void enqueue(Task task, std::optional<BambuStatusSnapshot> observation = std::nullopt);
     void worker_loop();
 
     std::mutex                                  m_store_mutex;
     std::unique_ptr<FilamentInventory::Store>   m_store;
     std::string                                 m_database_path;
 
+    std::recursive_timed_mutex m_authority_mutex;
     std::mutex              m_queue_mutex;
     std::condition_variable m_queue_condition;
     std::condition_variable m_idle_condition;
     std::deque<Task>        m_tasks;
+    std::optional<BambuStatusSnapshot> m_tail_observation;
     std::function<void()>   m_authority_refresher;
     struct PendingBambuJob {
         std::string         inventory_job_id;

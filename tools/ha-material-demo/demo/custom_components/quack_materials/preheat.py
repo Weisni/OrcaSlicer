@@ -207,8 +207,8 @@ class Preheat:
         job['observation'] = observation if isinstance(observation, dict) else {}
         if not self._inventory_job(db, job['job_uuid'], job['printer_id']):
             if job['phase'] == 'handoff':
-                # Dispatch owns the printer from this point. Only a terminal
-                # inventory outcome releases the preheat slot; it never cools.
+                # Keep the lease until settlement or a new, safe admission
+                # proves the dispatch has ended. Never cool on this path.
                 row = db.execute('SELECT state,settlement FROM jobs WHERE uuid=?', (job['job_uuid'],)).fetchone()
                 if row and row['state'] in ('printing', 'paused', 'needs_review') and not row['settlement']:
                     return
@@ -427,6 +427,9 @@ class Preheat:
                 return self._response(job)
             if receipt[2] or not self._inventory_job(db, job_uuid, physical):
                 raise Conflict('Reserve the matching provider print attempt first')
+            reason = self._safe(observation, physical, parameters['enabled'])
+            if reason:
+                raise Conflict('Printer cannot accept preheat: ' + reason)
             job = dict(job_uuid=job_uuid, printer_id=physical, instance_id=data['instance_id'],
                        parameters=dict(parameters), version=1, generation=self.generation,
                        phase='heating', reason='accepted', expires_at=self.clock() + LIFETIME_SECONDS,
@@ -439,6 +442,12 @@ class Preheat:
             for row in db.execute('SELECT data FROM job_preheat WHERE active=1').fetchall():
                 occupant = json.loads(row['data'])
                 self._evaluate(db, occupant, observation)
+                if self._review_only(db, occupant, physical):
+                    # Release only the heater lease. A remaining consumption
+                    # review, its reservations and all stock records survive.
+                    self._transition(db, occupant, 'needs_review', 'dispatch_ended_review_pending')
+                    occupant['pending'] = None
+                    occupant['version'] += 1
                 self._save(db, occupant)
                 if (not manual and occupant['printer_id'] == physical and occupant['phase'] not in TERMINAL and
                         db.execute('SELECT 1 FROM manual_preheat_attempts WHERE job_uuid=? AND printer_id=?',
@@ -493,9 +502,21 @@ class Preheat:
             manual_job_uuid=manual['job_uuid'], job_uuid=job['job_uuid'],
             thermal_evidence_preserved=bool(compatible), expires_at=job['expires_at']))
 
+    @staticmethod
+    def _review_only(db, job, physical):
+        return (job['phase'] == 'handoff' and job['printer_id'] == physical and
+                db.execute("SELECT 1 FROM provider_dispatch d JOIN jobs j ON j.uuid=d.job_uuid "
+                           "WHERE d.job_uuid=? AND d.printer_id=? AND d.status='terminal' "
+                           "AND j.state='needs_review'", (job['job_uuid'], physical)).fetchone() is not None)
+
     def _admission_reason(self, db, observation, physical, heat):
+        reason = self._safe(observation, physical, heat)
+        if reason:
+            return reason
         for row in db.execute('SELECT data FROM job_preheat WHERE printer_id=? AND active=1', (physical,)):
             job = json.loads(row['data'])
+            if self._review_only(db, job, physical):
+                continue
             if job['phase'] == 'handoff' or (job['expires_at'] > self.clock() and
                     self._inventory_job(db, job['job_uuid'], physical)):
                 return 'printer_owned'
@@ -505,7 +526,7 @@ class Preheat:
         observed = db.execute("SELECT state,job_uuid FROM observations WHERE provider='duck-poop'").fetchone()
         if observed and (observed['job_uuid'] or observed['state'] in ('prepare', 'running', 'pause')):
             return 'printer_observation_pending'
-        return self._safe(observation, physical, heat)
+        return None
 
     def manual_admission_reason(self, observation):
         """Read-only diagnostic. Request admission always checks again atomically."""

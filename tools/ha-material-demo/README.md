@@ -12,6 +12,24 @@ Quack's ordinary native connection.
 
 ## Install and configure
 
+### Relational storage on 0.13.12
+
+The bundled 0.13.10 integration uses an older storage schema. Keep the existing
+component on deployments using relational storage. The separate
+[0.13.12 patch](patches/preheat-review-0.13.12.patch) updates only the preheat
+admission check for a completed dispatch with outstanding consumption review.
+It assumes the existing upload recovery changes are present.
+
+Back up the component and the live database. Verify the SHA-256 of the original
+`preheat.py` against `705b8c12d305382bfa4686a7bda194af7f94638247564dd335dc3f932ad5fc0c`.
+In a temporary directory outside a Git checkout, use LF line endings for both
+the module copy and the patch. Run `git apply --no-index preheat-review-0.13.12.patch`
+and restore CRLF on the module. Its SHA-256 must now be
+`8d75635895d565f0349a9ff53bfd428d8bd678724bd36f27eb656d91935591b9`.
+Stop on a mismatch. With an idle printer and no pending dispatch, replace only
+that module, check the HA configuration and restart Core. Verify telemetry,
+inventory synchronization and unchanged material history.
+
 ### Quack Materials release integration
 
 For `quack_materials` installations, back up the active component, configuration

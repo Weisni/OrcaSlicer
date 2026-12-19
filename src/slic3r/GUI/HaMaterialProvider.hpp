@@ -84,6 +84,7 @@ inline void preload_contents(const std::string& source, const std::string& token
 inline void preload_cached(PresetBundle& bundle, const std::string& source, const Json& result);
 inline Json fresh_snapshot() {
     if (!enabled()) throw std::runtime_error("Enable the Home Assistant material source first");
+    auto operation = HaInventoryAuthority::acquire_authority();
     const auto source = endpoint();
     cache().worker.invalidate();
     HaInventoryAuthority::attach();
@@ -164,8 +165,8 @@ inline std::string display_name(const PresetBundle& bundle, size_t index, const 
         // attach() restores this graph only after its persisted digest matches
         // the inventory database. Keep expired metadata out of the live provider.
         auto &authority = HaInventoryAuthority::state();
-        std::lock_guard<std::mutex> lock(authority.mutex);
-        if (authority.endpoint == endpoint()) data = authority.snapshot;
+        std::unique_lock<std::mutex> lock(authority.mutex, std::try_to_lock);
+        if (lock && authority.endpoint == endpoint()) data = authority.snapshot;
     }
     if (data.is_null()) return fallback;
     const auto label = HaMaterialBinding::cached_display_name(bindings[index], preset.name, endpoint(),
@@ -289,6 +290,8 @@ inline void refresh_if_due(bool force = false) {
         if (!force && std::chrono::steady_clock::now() - c.attempted < std::chrono::seconds(15)) return;
     }
     if (c.worker.pending()) return;
+    auto operation = wxGetApp().filament_inventory().try_authority();
+    if (!operation) return; // Leave attempted unchanged so the next tick retries.
     try {
         HaInventoryAuthority::attach();
         const auto token = ha_inventory_token(source);
@@ -319,6 +322,8 @@ inline void complete_refresh(PresetBundle& bundle) {
     if (HaNetworkOperation::pending()) return;
     auto& c = cache();
     if (!enabled()) { c.worker.invalidate(); c.worker.take({}); return; }
+    auto operation = wxGetApp().filament_inventory().try_authority();
+    if (!operation) return; // Keep a ready result until it can be imported.
     restore_if_available(bundle);
     auto completion = c.worker.take(endpoint());
     if (!completion) return;

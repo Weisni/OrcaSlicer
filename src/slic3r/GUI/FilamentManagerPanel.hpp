@@ -43,6 +43,8 @@ private:
     using CustomerOrder  = FilamentInventory::CustomerOrder;
 
     bool initialize_store();
+    void refresh_cached();
+    void render_inventory();
     void refresh_spools();
     void refresh_jobs();
     void refresh_history();
@@ -146,6 +148,7 @@ private:
     wxTimer             m_refresh_timer;
     wxTimer             m_order_search_timer;
     std::uint64_t       m_seen_service_revision {0};
+    bool                m_refresh_deferred {false};
     std::string         m_ha_sync_error;
 };
 

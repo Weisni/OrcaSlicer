@@ -256,7 +256,7 @@ void FilamentInventoryService::observe_bambu_status(BambuStatusSnapshot snapshot
 {
     if (snapshot.printer_id.empty())
         return;
-    enqueue([this, snapshot = std::move(snapshot)](FilamentInventory::Store &store) {
+    enqueue([this, snapshot](FilamentInventory::Store &store) {
         const std::string provider = bambu_provider(snapshot.printer_id);
         std::optional<FilamentInventory::PrintJob> job;
         if (usable_external_id(snapshot.job_id))
@@ -427,7 +427,7 @@ void FilamentInventoryService::observe_bambu_status(BambuStatusSnapshot snapshot
             m_revision.fetch_add(1, std::memory_order_release);
             clear_matching_pending();
         }
-    });
+    }, snapshot);
 }
 
 void FilamentInventoryService::wait_for_idle()
@@ -441,13 +441,21 @@ void FilamentInventoryService::wait_for_idle()
     });
 }
 
-void FilamentInventoryService::enqueue(Task task)
+void FilamentInventoryService::enqueue(Task task, std::optional<BambuStatusSnapshot> observation)
 {
     {
         std::lock_guard<std::mutex> lock(m_queue_mutex);
         if (m_stopping)
             return;
+        // Collapse only consecutive, still-queued duplicates. Retain every
+        // transition and a retry behind an in-flight (possibly failing) GET.
+        if (m_authority_refresher && observation && m_tail_observation &&
+            observation->printer_id == m_tail_observation->printer_id &&
+            observation->job_id == m_tail_observation->job_id &&
+            observation->status == m_tail_observation->status)
+            return;
         m_tasks.emplace_back(std::move(task));
+        m_tail_observation = std::move(observation);
     }
     m_queue_condition.notify_one();
 }
@@ -467,11 +475,18 @@ void FilamentInventoryService::worker_loop()
             task = std::move(m_tasks.front());
             refresh_authority = m_authority_refresher;
             m_tasks.pop_front();
+            if (m_tasks.empty()) m_tail_observation.reset();
             m_task_active = true;
         }
 
         try {
-            if (refresh_authority) refresh_authority();
+            // Cover the native pre-commit callback too. It may send a delta
+            // while holding the Store mutex. Never own the queue mutex here.
+            AuthorityLock operation(m_authority_mutex, std::defer_lock);
+            if (refresh_authority) {
+                operation.lock();
+                refresh_authority();
+            }
             task(store());
         } catch (const std::exception &error) {
             BOOST_LOG_TRIVIAL(error)

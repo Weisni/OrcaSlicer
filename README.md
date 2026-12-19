@@ -74,6 +74,14 @@ separate maintainers and release channels.
 
 ## Development progress and open tasks
 
+### HA synchronization and printer admission
+
+- [x] Defer automatic material publication and inventory redraws while the HA worker owns the inventory. Keep the last published material list visible. Only coalesce identical adjacent printer observations that are still queued.
+- [x] Check fresh paired printer telemetry before preheat ownership. A proven terminal dispatch can release the heater lease in the next admission transaction while the old job remains under consumption review. Preserve dispatch replay, stock, reservations and manual takeover checks.
+- [x] Reproduce the stockless print conflict with a synthetic SQLite provider. Exercise a stalled inventory worker with a ready publication and queued RUNNING, PAUSE and FINISH transitions.
+- [x] Verify the [relational backend patch](tools/ha-material-demo/README.md#relational-storage-on-01312) against the deployed 0.13.12 module.
+- [ ] Observe a long real session and a natural transition from an untracked finished job to the next print. The original Windows hang had no stack dump.
+
 ### QuackSlicer 2.5.35
 
 See the [filament filters and display guide](docs/releases/2.5.35.md).
@@ -883,6 +891,7 @@ project copies. See the [updated local handoff](docs/QUACK_BETA_LOCAL_TEST_2026-
   The actual packaging-block fixture fails before and passes after correction.
 - [x] Use authenticated release-ID lookup for subsequent draft uploads.
   GitHub's by-tag endpoint can return 404 for an unpublished draft.
+
 ## Pre-start upload recovery (2026-12-18)
 
 - The Windows patch on 2.5.35 and the accompanying Quack Materials provider support `upload_review_v1`. After a confirmed prepare, the client can add `failure: {phase: "before_start", code: -4020}` to an uncertain dispatch result. The request keeps the existing receipt and job identity. A refusal to reserve a stockless attempt no longer triggers another release request.

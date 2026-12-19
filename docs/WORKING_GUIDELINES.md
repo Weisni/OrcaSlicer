@@ -203,4 +203,6 @@ Source: user instructions and the root `AGENTS.md`, recorded 2026-09-24.
   filament. Preserve the existing assignments and avoid duplicate mixtures.
 
 ## Print upload recovery
+- Automatic HA synchronization must not wait on the GUI thread for an inventory network operation. Preserve queued state changes and retry deferred publication without starting duplicate requests.
+- Check the current paired printer state before admitting the next job. A terminal dispatch with consumption pending must not retain an idle printer. Keep active prints, pauses, unsafe or stale telemetry, in-flight dispatches and competing preheat operations protected. Never infer zero consumption.
 - When handling a failed QuackSlicer upload, automatically release only the matching proven pre-start failure after at least 15 seconds of continuous fresh paired idle telemetry. Preserve unknown consumption and review on ambiguity, interruptions or any sign of a printer start. Keep retry user-initiated. Never send a physical retry from receipt reconciliation.

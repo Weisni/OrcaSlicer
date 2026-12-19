@@ -5,6 +5,7 @@ import uuid
 
 from test_provider import ProviderFixture
 from custom_components.quack_materials.store import Conflict, Store
+from custom_components.quack_materials.preheat import Preheat
 
 
 class ManagedStocklessTests(ProviderFixture):
@@ -28,6 +29,64 @@ class ManagedStocklessTests(ProviderFixture):
         data = {k:v for k,v in self.stockless["data"].items() if k != "confirmed"}
         return self.store.dispatch("provider_job", self.job_request("prepare_print",
             {**data, **overrides}, key="prepare-untracked"))
+
+    def test_terminal_review_does_not_own_an_idle_printer(self):
+        now = 100000.0
+        core = self.store.preheat = Preheat(self.store, clock=lambda: now)
+        observation = dict(status='idle', printer_id='P2S-test', status_at=now,
+                           door_closed=True, door_closed_at=now)
+        def request(key):
+            return dict(request_key=key, instance_id='client', printer_id='P2S-test',
+                        parameters=dict(enabled=False, chamber_target=0, print_bed_target=0,
+                                        preheat_bed_target=0))
+
+        self.reserve_stockless()
+        old = self.job
+        first = core.request(old, request('first'), observation)
+        self.prepare_stockless(preheat=dict(instance_id='client', version=first['version']))
+        self.store.dispatch('provider_job', self.job_request('dispatch_result', {'outcome': 'accepted'}))
+        self.store.observe_printer('running', 'Rest roll')
+        self.store.observe_printer('finish', 'Rest roll')
+        self.store.dispatch('provider_job', self.stockless_request('next'))
+        new = self.job
+        before = self.store.snapshot()
+        for change, reason in (({'status':'running'}, 'printer_busy_or_unknown'),
+                               ({'status':'pause'}, 'printer_busy_or_unknown'),
+                               ({'status':'unknown'}, 'printer_busy_or_unknown'),
+                               ({'status_at':now - 31}, 'stale_status'),
+                               ({'door_closed':False}, 'door_open_or_unknown')):
+            with self.subTest(change=change), self.assertRaisesRegex(Conflict, reason):
+                core.request(new, request('next'), {**observation, **change})
+        self.assertEqual([x['job_uuid'] for x in core.summaries(active_only=True)], [old])
+        second = core.request(new, request('next'), observation)
+        self.assertTrue(second['ready'])
+        self.assertTrue(core.request(new, request('next'), observation)['ready'])
+        self.assertEqual([x['job_uuid'] for x in core.summaries(active_only=True)], [new])
+        after = self.store.snapshot()
+        previous = next(job for job in after['jobs'] if job['uuid'] == old)
+        self.assertEqual(previous['state'], 'needs_review')
+        self.assertIsNone(previous['settlement'])
+        self.assertEqual(before['spools'], after['spools'])
+        self.assertEqual(before['native_bundle'], after['native_bundle'])
+        data = {k: v for k, v in self.stockless['data'].items() if k != 'confirmed'}
+        data['preheat'] = dict(instance_id='client', version=second['version'])
+        prepare = self.job_request('prepare_print', data, key='prepare-next')
+        self.assertEqual(self.store.dispatch('provider_job', prepare)['provider_job']['status'], 'prepared')
+
+    def test_idle_telemetry_alone_cannot_clear_an_uncertain_dispatch(self):
+        core = self.store.preheat = Preheat(self.store, clock=lambda: 100000.)
+        observation = dict(status='idle', printer_id='P2S-test', status_at=100000.,
+                           door_closed=True, door_closed_at=100000.)
+        self.reserve_stockless()
+        request = dict(request_key='first', instance_id='client', printer_id='P2S-test',
+                       parameters=dict(enabled=False, chamber_target=0, print_bed_target=0,
+                                       preheat_bed_target=0))
+        first = core.request(self.job, request, observation)
+        self.prepare_stockless(preheat=dict(instance_id='client', version=first['version']))
+        self.store.dispatch('provider_job', self.job_request('dispatch_result', {'outcome': 'uncertain'}))
+        self.assertEqual(core.status(self.job, observation)['phase'], 'handoff')
+        with self.assertRaises(Conflict):
+            self.store.dispatch('provider_job', self.stockless_request('next'))
 
     def test_reserved_and_completed_attempt_never_debits_stock(self):
         reservation = self.reserve_stockless()

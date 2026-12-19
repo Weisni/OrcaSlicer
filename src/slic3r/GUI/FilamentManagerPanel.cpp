@@ -48,6 +48,7 @@
 #include "HaInventoryDemo.hpp"
 #include "HaInventoryExplicit.hpp"
 #include "HaInventoryAuthority.hpp"
+#include "HaMaterialProvider.hpp"
 #include "FilamentSpoolEditor.hpp"
 #include "Widgets/Button.hpp"
 #include "Widgets/StateColor.hpp"
@@ -2127,6 +2128,11 @@ FilamentManagerPanel::FilamentManagerPanel(wxWindow *parent, wxWindowID id,
         wxEVT_BUTTON, [this](wxCommandEvent &) { archive_or_restore_customer_order(); });
     const auto filter_orders = [this]() {
         m_order_search_timer.Stop();
+        auto operation = wxGetApp().filament_inventory().try_authority();
+        if (!operation) {
+            m_order_search_timer.StartOnce(200);
+            return;
+        }
         if (!initialize_store())
             return;
         try {
@@ -2177,9 +2183,9 @@ FilamentManagerPanel::FilamentManagerPanel(wxWindow *parent, wxWindowID id,
     m_order_list->Bind(wxEVT_DATAVIEW_ITEM_ACTIVATED,
         [this](wxDataViewEvent &) { edit_customer_order(); });
     Bind(wxEVT_TIMER, [this](wxTimerEvent &) {
-        if (m_store != nullptr && IsShownOnScreen() &&
-            wxGetApp().filament_inventory().revision() != m_seen_service_revision)
-            refresh();
+        if (IsShownOnScreen() && (m_refresh_deferred || (m_store != nullptr &&
+            wxGetApp().filament_inventory().revision() != m_seen_service_revision)))
+            refresh_cached();
     }, m_refresh_timer.GetId());
     m_refresh_timer.Start(5'000);
 
@@ -2215,9 +2221,23 @@ bool FilamentManagerPanel::initialize_store()
 bool FilamentManagerPanel::Show(bool show)
 {
     const bool result = wxPanel::Show(show);
-    if (show)
-        refresh();
+    if (show) {
+        refresh_cached();
+        if (HaMaterialProvider::enabled()) HaMaterialProvider::refresh_if_due(true);
+    }
     return result;
+}
+
+void FilamentManagerPanel::refresh_cached()
+{
+    auto operation = wxGetApp().filament_inventory().try_authority();
+    m_refresh_deferred = !operation;
+    if (!operation || !initialize_store()) return;
+    try {
+        render_inventory();
+    } catch (const std::exception &error) {
+        show_error(error);
+    }
 }
 
 void FilamentManagerPanel::refresh()
@@ -2225,17 +2245,24 @@ void FilamentManagerPanel::refresh()
     if (!initialize_store())
         return;
     try {
+        auto operation = HaInventoryAuthority::acquire_authority();
         HaInventoryAuthority::refresh_current();
-        refresh_spools();
-        refresh_jobs();
-        refresh_history();
-        refresh_job_history();
-        refresh_customers_and_orders();
-        update_button_state();
-        m_seen_service_revision = wxGetApp().filament_inventory().revision();
+        render_inventory();
     } catch (const std::exception &error) {
         show_error(error);
     }
+}
+
+void FilamentManagerPanel::render_inventory()
+{
+    const auto revision = wxGetApp().filament_inventory().revision();
+    refresh_spools();
+    refresh_jobs();
+    refresh_history();
+    refresh_job_history();
+    refresh_customers_and_orders();
+    update_button_state();
+    m_seen_service_revision = revision;
 }
 
 void FilamentManagerPanel::refresh_spools()
