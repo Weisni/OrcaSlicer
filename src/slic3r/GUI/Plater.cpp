@@ -10,6 +10,8 @@
 #include "HaProjectMaterialDialog.hpp"
 #include "HaProjectMaterialPublish.hpp"
 #include "HaMaterialProvider.hpp"
+#include "HaLoadingRecipeDialog.hpp"
+#include "libslic3r/ProjectPrinterSelection.hpp"
 #include "libslic3r/HaMaterialLocalOverride.hpp"
 #include "libslic3r/HaMaterialEditSlot.hpp"
 #include "HaFilamentProfileDialog.hpp"
@@ -1043,6 +1045,7 @@ struct Sidebar::priv
     wxStaticLine* m_staticline2;
     wxPanel* m_panel_project_title;
     ScalableButton* m_filament_icon = nullptr;
+    ScalableButton* m_loading_recipe_btn = nullptr;
     Button * m_purge_mode_btn = nullptr;
     Button * m_flushing_volume_btn = nullptr;
     TextInput* m_search_item = nullptr;
@@ -3368,6 +3371,7 @@ Sidebar::Sidebar(Plater *parent)
         else if (p->m_flushing_volume_btn->IsShown())   exclude_pt = p->m_flushing_volume_btn->GetPosition().x;
         else if (p->m_bpButton_add_filament->IsShown()) exclude_pt = p->m_bpButton_add_filament->GetPosition().x - FromDIP(30); // reserve spacing for delete button
         else if (ams_btn->IsShown())                    exclude_pt = ams_btn->GetPosition().x;
+        else if (p->m_loading_recipe_btn)               exclude_pt = p->m_loading_recipe_btn->GetPosition().x;
         if (e.GetPosition().x > exclude_pt)
             return;
         bool isShown = p->m_filament_area_wrapper->IsShown();
@@ -3390,7 +3394,6 @@ Sidebar::Sidebar(Plater *parent)
 
     p->m_staticText_filament_count = new Label(p->m_panel_filament_title, "(0)", LB_PROPAGATE_MOUSE_EVENT);
     bSizer39->Add(p->m_staticText_filament_count, 0, wxALIGN_CENTER );
-    bSizer39->Add(FromDIP(10), 0, 0, 0, 0);
 
     p->m_panel_filament_title->SetSizer( bSizer39 );
     p->m_panel_filament_title->Layout();
@@ -3473,7 +3476,15 @@ Sidebar::Sidebar(Plater *parent)
     ams_btn->Bind(wxEVT_UPDATE_UI, &Sidebar::update_sync_ams_btn_enable, this);
     p->m_bpButton_ams_filament = ams_btn;
 
-    bSizer39->Add(ams_btn, 0, wxALIGN_CENTER | wxLEFT, FromDIP(SidebarProps::WideSpacing()));
+    bSizer39->Add(ams_btn, 0, wxALIGN_CENTER | wxLEFT, FromDIP(SidebarProps::IconSpacing()));
+
+    p->m_loading_recipe_btn = new ScalableButton(p->m_panel_filament_title, wxID_ANY, "ams_loading_recipe");
+    p->m_loading_recipe_btn->SetName(_L("AMS loading recipe"));
+    p->m_loading_recipe_btn->SetToolTip(_L("AMS loading recipe"));
+    p->m_loading_recipe_btn->Bind(wxEVT_BUTTON, [this](wxCommandEvent &) { show_loading_recipe(this); });
+    p->m_loading_recipe_btn->Bind(wxEVT_UPDATE_UI, [](wxUpdateUIEvent &event) { event.Enable(HaMaterialProvider::enabled()); });
+    bSizer39->Add(p->m_loading_recipe_btn, 0, wxALIGN_CENTER | wxLEFT, FromDIP(SidebarProps::IconSpacing()));
+
     auto *ha_demo_btn = new wxButton(p->m_panel_filament_title, wxID_ANY, "HA", wxDefaultPosition, FromDIP(wxSize(38, 25)));
     ha_demo_btn->SetToolTip("Configure the Home Assistant material connection");
     ha_demo_btn->Bind(wxEVT_BUTTON, [this](wxCommandEvent &) { configure_ha_material_demo(); });
@@ -3506,7 +3517,7 @@ Sidebar::Sidebar(Plater *parent)
         });
     p->m_bpButton_set_filament = set_btn;
 
-    bSizer39->Add(set_btn, 0, wxALIGN_CENTER | wxLEFT, FromDIP(SidebarProps::WideSpacing()));
+    bSizer39->Add(set_btn, 0, wxALIGN_CENTER | wxLEFT, FromDIP(SidebarProps::IconSpacing()));
     bSizer39->AddSpacer(FromDIP(SidebarProps::TitlebarMargin()));
 
     // ---- Wrapper panel for collapse/expand of all filament content ----
@@ -5654,6 +5665,7 @@ void Sidebar::msw_rescale()
     p->m_bpButton_add_filament->msw_rescale();
     p->m_bpButton_del_filament->msw_rescale();
     p->m_bpButton_ams_filament->msw_rescale();
+    p->m_loading_recipe_btn->msw_rescale();
     p->m_bpButton_set_filament->msw_rescale();
     p->m_purge_mode_btn->Rescale();
     p->m_flushing_volume_btn->Rescale();
@@ -5740,6 +5752,7 @@ void Sidebar::sys_color_changed()
     p->m_bpButton_add_filament->msw_rescale();
     p->m_bpButton_del_filament->msw_rescale();
     p->m_bpButton_ams_filament->msw_rescale();
+    p->m_loading_recipe_btn->msw_rescale();
     p->m_bpButton_set_filament->msw_rescale();
     p->m_purge_mode_btn->Rescale();
     p->m_flushing_volume_btn->Rescale();
@@ -10703,12 +10716,8 @@ std::vector<size_t> Plater::priv::load_files(const std::vector<fs::path>& input_
                             const auto *project_printer = config.option<ConfigOptionString>("printer_settings_id");
                             const std::string project_printer_preset =
                                 project_printer != nullptr ? project_printer->value : std::string();
-                            const bool project_printer_matches_selected =
-                                preset_bundle->project_printer_matches_selected(config);
-                            bool load_project_presets = preset_bundle->has_configured_printer_for_project(config);
-                            bool preserve_project_printer = false;
-                            if (!published_config.published && !project_printer_preset.empty() &&
-                                !project_printer_matches_selected) {
+                            auto selection = project_printer_selection(*preset_bundle, config, published_config.published);
+                            if (selection.ask) {
                                 const std::string &selected_printer = preset_bundle->printers.get_edited_preset().name;
                                 MessageDialog printer_dlg(
                                     q,
@@ -10729,12 +10738,11 @@ std::vector<size_t> Plater::priv::load_files(const std::vector<fs::path>& input_
                                     q->skip_thumbnail_invalid = false;
                                     return empty_result;
                                 }
-                                load_project_presets = printer_choice == wxID_YES;
-                                preserve_project_printer = load_project_presets;
+                                selection.load_project = printer_choice == wxID_YES;
+                                selection.preserve = selection.load_project;
                             }
-                            // Device updates may arrive after the project import has returned to Prepare.
-                            // Respect an explicit project-printer choice until the user manually syncs.
-                            wxGetApp().sidebar().preserve_project_printer_settings(preserve_project_printer);
+                            const bool load_project_presets = selection.load_project;
+                            wxGetApp().sidebar().preserve_project_printer_settings(selection.preserve);
                             preset_bundle->load_config_model(filename.string(), std::move(config), file_version, load_project_presets, &published_config);
                             const std::string loaded_project_printer_preset =
                                 load_project_presets ? preset_bundle->printers.get_edited_preset().name : std::string();
@@ -11279,7 +11287,7 @@ std::vector<size_t> Plater::priv::load_files(const std::vector<fs::path>& input_
         }
     }
 
-    // An explicit project-printer choice takes precedence over the remembered
+    // A selected project printer takes precedence over the remembered
     // "sync after loading" preference. The user can still apply the connected
     // printer later with the manual sync action.
     if (load_config && !wxGetApp().sidebar().preserving_project_printer_settings()) {
@@ -17262,6 +17270,7 @@ int Plater::new_project(bool skip_confirm, bool silent, const wxString& project_
     if (!skip_confirm && (result = close_with_confirm(check)) == wxID_CANCEL)
         return wxID_CANCEL;
 
+    sidebar().preserve_project_printer_settings(false);
     m_only_gcode = false;
     m_exported_file = false;
     m_loading_project = false;

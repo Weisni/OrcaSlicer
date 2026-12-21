@@ -74,6 +74,20 @@ separate maintainers and release channels.
 
 ## Development progress and open tasks
 
+### AMS loading recipes (2026-12-21)
+
+- [x] Open **AMS loading recipe** with the checklist and upload arrow in the **Filaments** header, between AMS sync and **HA**. Review the project selection before slicing or use the current sliced plate with physical usage estimates. Choose a distinct managed slot per roll and send the plan to Home Assistant.
+- [x] Check the SVG with NanoSVG in both themes and verify spacing in a separate wxWidgets layout test at 390, 400 and 756 pixels with one or multiple filaments and sync shown or hidden. Verify the installed Windows library, icon and backup by SHA-256.
+- [x] Confirm the toolbar placement and recipe launch from the operator's screenshot. Group mounted rolls separately, protect their slots and send only pending loads. Prefer empty compatible trays and suggest a replacement in AMS order when necessary. Show the previous occupant before approval.
+- [x] Keep the selected project printer when a matching configured preset opens without prompting. A remembered device sync could replace the saved 0.4 mm preset with the reported 0.8 mm nozzle and select default PLA. Manual sync and print admission still check the device independently.
+- [x] Verify a copied seven-roll P2S project with the native importer, retaining its 0.4 mm preset and all seven associations. Run 2,083 core tests and exercise the updated layout separately with wxWidgets. Verify the installed Windows library, translation catalog and backups.
+- [x] Decorate mounted rolls by HA source, printer and spool UUID. An embedded project suffix previously hid the icon for three of seven filaments despite intact bindings. Preserve project preset selection and local edits.
+- [x] Open the Companion notification or the [loading dashboard](/tools/ha-material-demo/README.md#ams-loading-recipes). Guide the user through the iPhone NFC prompt, sensor detection and explicit code/slot confirmation. Keep manual identification available.
+- [x] Replace the selection controls after sending. Poll only the saved recipe, match each slot and UUID, and close after HA finishes the fully confirmed plan. Printing remains a separate action.
+- [x] Build the Windows x64 application and check the German catalog. Run 33 focused native cases, 517 HA Python tests, 14 JS suites and the three REST smoke runs. Verify the dashboard and empty list on the installed relational provider. Its database implementation differs from this repository's provider. Apply the feature to each variant independently.
+- [x] The operator confirmed push delivery, NFC identification and slot assignment on the previous build. For this revision, pass 2,085 native tests, 517 HA Python tests, 14 JS suites and three REST simulations. Exercise the wxWidgets dialog with a simulated outage, retry, confirmation and close. Verify the normal Windows installation, HA-served card and backups by SHA-256.
+- [ ] Check the updated icons and live dialog with a real project and repeat the guided scan on iPhone. Manual placement, cross-platform builds and release qualification remain open.
+
 ### HA synchronization and printer admission
 
 - [x] Defer automatic material publication and inventory redraws while the HA worker owns the inventory. Keep the last published material list visible. Only coalesce identical adjacent printer observations that are still queued.

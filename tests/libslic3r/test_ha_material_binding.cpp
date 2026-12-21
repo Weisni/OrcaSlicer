@@ -1,6 +1,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include "libslic3r/Config.hpp"
 #include "libslic3r/HaMaterialBinding.hpp"
+#include "libslic3r/HaLoadingRecipe.hpp"
 #include "libslic3r/HaMaterialProfile.hpp"
 #include "libslic3r/HaMaterialProfilePayload.hpp"
 #include "libslic3r/PresetBundle.hpp"
@@ -19,6 +20,88 @@ static nlohmann::json binding_snapshot()
 }
 static std::vector<LiveSlot> live_slots() { return {{"HT1","128","0",128,true,"PLA","112233FF"}}; }
 static std::vector<Binding> bindings() { return {{roll_a,source,"duck-poop-demo"}}; }
+
+TEST_CASE("Mounted roll decoration survives an embedded project profile", "[HaMaterialBinding]")
+{
+    auto b = bindings().front();
+    b.profile_name = "HA material [" + std::string(64, 'b') + "](sample.3mf)";
+    auto data = binding_snapshot();
+    CHECK(matches_roll(b, roll_a, source, data));
+    CHECK_FALSE(matches_roll(b, roll_b, source, data));
+    CHECK_FALSE(matches_roll(b, roll_a, "another HA", data));
+    data["printer_id"] = "another printer";
+    CHECK_FALSE(matches_roll(b, roll_a, source, data));
+}
+
+TEST_CASE("Loading progress follows the exact sent slots through confirmation and finish", "[HaMaterialBinding][HaLoadingRecipe]")
+{
+    using Json = nlohmann::json;
+    const Json sent = {{{"slot","A3"},{"spool_uuid",roll_a}}, {{"slot","B2"},{"spool_uuid",roll_b}}};
+    Json reply = {{"state","active"},{"id","recipe"},{"complete",false},{"rows",{
+        {{"slot","B2"},{"spool_uuid",roll_b},{"done",false},{"state","load"}},
+        {{"slot","A3"},{"spool_uuid",roll_a},{"done",true},{"state","done"}}}}};
+    auto read = [&] { return HaLoadingRecipe::progress(sent, "recipe", reply); };
+    CHECK(read().confirmed == 1);
+    CHECK(read().slots.at("A3") == "done");
+    CHECK_FALSE(read().finished());
+    reply["rows"][0]["done"] = true;
+    reply["rows"][0]["state"] = "done";
+    CHECK_THROWS(read());
+    reply["complete"] = true;
+    CHECK(read().confirmed == 2);
+    CHECK_FALSE(read().finished());
+    reply["state"] = "complete";
+    CHECK(read().finished());
+    reply["state"] = "cancelled";
+    CHECK_FALSE(read().finished());
+    CHECK_THROWS(HaLoadingRecipe::progress(sent, "other", reply));
+    reply["rows"][0]["spool_uuid"] = roll_a;
+    CHECK_THROWS(read());
+    reply["rows"][0]["slot"] = "A3";
+    CHECK_THROWS(read());
+}
+
+TEST_CASE("AMS recipes combine repeated rolls and exclude unused plate filaments", "[HaMaterialBinding][HaLoadingRecipe]")
+{
+    auto b = bindings();
+    b.push_back({roll_b, source, "duck-poop-demo"});
+    b.push_back(b.front());
+    b.emplace_back();
+    const auto project = HaLoadingRecipe::rows(b, source, {});
+    REQUIRE(project.size() == 2);
+    CHECK(project[0]["estimated_mg"].is_null());
+    const auto plate = HaLoadingRecipe::rows(b, source, {{0, 330}, {2, 710}});
+    REQUIRE(plate.size() == 1);
+    CHECK(plate[0]["indices"] == nlohmann::json::array({0, 2}));
+    CHECK(plate[0]["estimated_mg"] == 1040);
+    CHECK_THROWS(HaLoadingRecipe::rows(b, source, {{3, 10}}));
+    CHECK_THROWS(HaLoadingRecipe::rows(b, source, {{4, 10}}));
+    CHECK_THROWS(HaLoadingRecipe::rows(b, "different", {{0, 10}}));
+}
+
+TEST_CASE("The AMS plan protects all six present rolls and proposes the first unrelated tray", "[HaMaterialBinding][HaLoadingRecipe]")
+{
+    using Json = nlohmann::json;
+    const std::vector<std::string> slots{"A1","A2","A3","A4","B1","B2","B3","B4","HT1"};
+    Json preview = Json::array();
+    for (std::string own : {"A1","A2","B1","","A4","B3","B2"}) {
+        Json choices = Json::array();
+        for (const auto &slot : slots)
+            choices.push_back({{"slot",slot},{"replace",slot != own},
+                               {"label",slot + (slot == own ? u8" · passt" : u8" · ersetzen · PLA")}});
+        preview.push_back({{"slot",own.empty() ? Json(nullptr) : Json(own)},{"choices",choices}});
+    }
+    const auto plan = HaLoadingRecipe::placements(preview);
+    REQUIRE(plan.size() == 7);
+    CHECK(std::count_if(plan.begin(), plan.end(), [](const auto &p){ return p.mounted; }) == 6);
+    CHECK_FALSE(plan[3].mounted);
+    CHECK(plan[3].choices == std::vector<size_t>{2,7,8});
+    CHECK(plan[3].selected == "A3");
+    preview[3]["choices"][7]["replace"] = false;
+    CHECK(HaLoadingRecipe::placements(preview)[3].selected == "B4");
+    preview[0]["choices"][0]["label"] = u8"A1 · einlegen";
+    CHECK_FALSE(HaLoadingRecipe::placements(preview)[0].mounted);
+}
 
 TEST_CASE("Project roll bindings survive local material overrides and explicit index changes", "[HaMaterialBinding]")
 {

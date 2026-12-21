@@ -32530,3 +32530,140 @@ msgstr ""
 
 msgid "The printer did not identify a unique filament. Planned external filaments for this layer, in order of first use:"
 msgstr ""
+
+#: src/slic3r/GUI/HaLoadingRecipeDialog.hpp
+msgid "AMS loading recipe"
+msgstr ""
+
+#: src/slic3r/GUI/HaLoadingRecipeDialog.hpp
+msgid "Select inventory rolls in Filaments first."
+msgstr ""
+
+#: src/slic3r/GUI/HaLoadingRecipeDialog.hpp
+msgid "Project selection · weights unknown"
+msgstr ""
+
+#: src/slic3r/GUI/HaLoadingRecipeDialog.hpp
+#, c-format
+msgid "Plate %d"
+msgstr ""
+
+#: src/slic3r/GUI/HaLoadingRecipeDialog.hpp
+msgid "Send recipe to Home Assistant"
+msgstr ""
+
+#: src/slic3r/GUI/HaLoadingRecipeDialog.hpp
+msgid "Select a different AMS slot for each roll."
+msgstr ""
+
+#: src/slic3r/GUI/HaLoadingRecipeDialog.hpp
+msgid "Include occupied slots? Home Assistant will guide you through removal."
+msgstr ""
+
+#: src/slic3r/GUI/HaLoadingRecipeDialog.hpp
+msgid "Refresh loading progress"
+msgstr ""
+
+#: src/slic3r/GUI/HaLoadingRecipeDialog.hpp
+#, c-format
+msgid "Already loaded (%d)"
+msgstr ""
+
+#: src/slic3r/GUI/HaLoadingRecipeDialog.hpp
+#, c-format
+msgid "To load (%d)"
+msgstr ""
+
+#: src/slic3r/GUI/HaLoadingRecipeDialog.hpp
+msgid "available"
+msgstr ""
+
+#: src/slic3r/GUI/HaLoadingRecipeDialog.hpp
+msgid "required"
+msgstr ""
+
+#: src/slic3r/GUI/HaLoadingRecipeDialog.hpp
+msgid "Low stock!"
+msgstr ""
+
+#: src/slic3r/GUI/HaLoadingRecipeDialog.hpp
+msgid "Unknown roll"
+msgstr ""
+
+#: src/slic3r/GUI/HaLoadingRecipeDialog.hpp
+msgid "Replace unknown roll"
+msgstr ""
+
+#: src/slic3r/GUI/HaLoadingRecipeDialog.hpp
+#, c-format
+msgid "Replace %s"
+msgstr ""
+
+#: src/slic3r/GUI/HaLoadingRecipeDialog.hpp
+msgid "Load here"
+msgstr ""
+
+#: src/slic3r/GUI/HaLoadingRecipeDialog.hpp
+msgid "No compatible slot"
+msgstr ""
+
+#: src/slic3r/GUI/HaLoadingRecipeDialog.hpp
+msgid "Remove before loading"
+msgstr ""
+
+#: src/slic3r/GUI/HaLoadingRecipeDialog.hpp
+#, c-format
+msgid "Confirmed rolls: %d of %d"
+msgstr ""
+
+#: src/slic3r/GUI/HaLoadingRecipeDialog.hpp
+msgid "Notification requested"
+msgstr ""
+
+#: src/slic3r/GUI/HaLoadingRecipeDialog.hpp
+msgid "Open the recipe in Home Assistant"
+msgstr ""
+
+#: src/slic3r/GUI/HaLoadingRecipeDialog.hpp
+msgid "Confirmed"
+msgstr ""
+
+#: src/slic3r/GUI/HaLoadingRecipeDialog.hpp
+msgid "Remove old roll"
+msgstr ""
+
+#: src/slic3r/GUI/HaLoadingRecipeDialog.hpp
+msgid "Checking assignment"
+msgstr ""
+
+#: src/slic3r/GUI/HaLoadingRecipeDialog.hpp
+msgid "To load"
+msgstr ""
+
+#: src/slic3r/GUI/HaLoadingRecipeDialog.hpp
+msgid "Check in Home Assistant"
+msgstr ""
+
+#: src/slic3r/GUI/HaLoadingRecipeDialog.hpp
+msgid "Recipe cancelled in Home Assistant."
+msgstr ""
+
+#: src/slic3r/GUI/HaLoadingRecipeDialog.hpp
+msgid "Loading complete."
+msgstr ""
+
+#: src/slic3r/GUI/HaLoadingRecipeDialog.hpp
+msgid "Recipe paused in Home Assistant."
+msgstr ""
+
+#: src/slic3r/GUI/HaLoadingRecipeDialog.hpp
+msgid "All rolls confirmed. Finish the recipe in Home Assistant."
+msgstr ""
+
+#: src/slic3r/GUI/HaLoadingRecipeDialog.hpp
+msgid "Loading progress updates automatically."
+msgstr ""
+
+#: src/slic3r/GUI/HaLoadingRecipeDialog.hpp
+msgid "Loading status unavailable. Retrying automatically."
+msgstr ""

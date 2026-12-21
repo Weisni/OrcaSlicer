@@ -27,6 +27,7 @@
 #include <catch2/catch_message.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include "libslic3r/PresetBundle.hpp"
+#include "libslic3r/ProjectPrinterSelection.hpp"
 #include "libslic3r/IMEXHelpers.hpp"
 #include "libslic3r/ParallelResolve.hpp"
 #include "libslic3r/AppConfig.hpp"
@@ -2013,6 +2014,26 @@ TEST_CASE("Project printers are activated only when configured locally", "[Prese
 
     project_config.set_key_value("printer_settings_id", new ConfigOptionString("Configured Printer"));
     CHECK(bundle.has_configured_printer_for_project(project_config));
+}
+
+TEST_CASE("Reopening the selected P2S project protects its nozzle from device synchronization", "[Preset][ProjectPrinter][Regression]")
+{
+    PresetBundle bundle;
+    DynamicPrintConfig config(bundle.printers.default_preset().config);
+    config.set_key_value("printer_model", new ConfigOptionString("Bambu Lab P2S"));
+    config.set_key_value("printer_variant", new ConfigOptionString("0.4"));
+    config.set_key_value("printer_settings_id", new ConfigOptionString("Bambu Lab P2S 0.4 nozzle"));
+    config.set_key_value("nozzle_diameter", new ConfigOptionFloats({0.4}));
+    bundle.printers.load_preset({}, "Bambu Lab P2S 0.4 nozzle", config, true).is_visible = true;
+    const auto selection = project_printer_selection(bundle, config, false);
+    REQUIRE(selection.load_project);
+    CHECK_FALSE(selection.ask);
+    CHECK(selection.preserve);
+    CHECK_FALSE(project_printer_selection(bundle, config, true).preserve);
+    config.set_key_value("printer_settings_id", new ConfigOptionString("Bambu Lab P2S 0.8 nozzle"));
+    config.set_key_value("printer_variant", new ConfigOptionString("0.8"));
+    CHECK(project_printer_selection(bundle, config, false).ask);
+    CHECK_FALSE(project_printer_selection(bundle, DynamicPrintConfig{}, false).preserve);
 }
 
 TEST_CASE("Project printer is compared with the selected printer", "[Preset][ProjectPrinter]")

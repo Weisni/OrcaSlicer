@@ -1416,8 +1416,8 @@ void PlaterPresetComboBox::add_ha_rolls(const std::string &selected)
                 m_picker_rows.emplace_back(std::move(item));
                 m_ha_roll_items.emplace(index, a.spool_uuid);
                 SetItemAlias(index, from_u8(profile_name));
-                if (!inventory && binding.spool_uuid == a.spool_uuid && binding.source == HaMaterialProvider::endpoint() &&
-                    binding.printer_id == data.at("printer_id") && profile_name == selected)
+                if (!inventory && HaMaterialBinding::matches_roll(binding, a.spool_uuid, HaMaterialProvider::endpoint(), data) &&
+                    profile_name == selected)
                     validate_selection(true);
             }
             const auto color_description = rainbow ? _L("Rainbow filament preview") : from_u8(a.color);
@@ -1856,13 +1856,19 @@ void PlaterPresetComboBox::update()
                 ShowBadge(false);
                 const auto data = HaMaterialProvider::snapshot();
                 if (!data.is_null()) {
-                    const auto uuid = from_u8(binding.spool_uuid).ToStdWstring();
-                    const auto found = std::find_if(m_picker_rows.begin(), m_picker_rows.end(), [&](const auto &r) { return r.uuid == uuid; });
+                    const auto source = HaMaterialProvider::endpoint();
+                    const auto found = std::find_if(m_picker_rows.begin(), m_picker_rows.end(), [&](const auto &r) {
+                        const auto item = m_ha_roll_items.find(r.index);
+                        return item != m_ha_roll_items.end() && HaMaterialBinding::matches_roll(binding, item->second, source, data);
+                    });
                     if (found != m_picker_rows.end()) {
                         auto roll = *found;
                         roll.profile = project_profile.ToStdWstring();
                         const wxString label = FilamentPicker::format(filament_format(true), roll, filament_labels());
                         SetTextLabel(label);
+                        // Decorate the project preset without reselecting the HA baseline or losing edits.
+                        if (!roll.slot.empty() && roll.index < GetCount())
+                            SetIcon(GetItemBitmap(roll.index));
                         tooltip = label + "\n" + from_u8(binding.spool_uuid + "\n") +
                             _L("Project profile: ") + project_profile +
                             "\n" + _L("Profile edits stay in this project until explicitly synchronized.");

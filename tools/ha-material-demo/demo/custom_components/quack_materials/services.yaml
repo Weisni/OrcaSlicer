@@ -1,0 +1,11 @@
+test_filament_check:
+  name: Test filament notification
+  description: Send a Companion notification for a roll already assigned to a slot. This does not start a print or create a loading recipe.
+  fields:
+    slot:
+      name: Slot
+      description: Managed slot with an assigned inventory roll.
+      required: true
+      example: A1
+      selector:
+        text: {}

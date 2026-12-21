@@ -6,6 +6,22 @@ Consider them before every command, together with the applicable `AGENTS.md`.
 - Write code and Git-facing project documentation in English unless requested otherwise.
 - Write change summaries, conclusions, and diagnostic reports in German.
 - Maintain the root `README.md`, including open tasks, progress, and findings.
+- Keep AMS loading recipes in the Filaments toolbar as a recipe icon with
+  an upload arrow. A user-initiated send should
+  notify the configured iPhone and open the saved recipe. Offer both NFC and
+  manual identification, then require explicit placement in the indicated slot.
+  Keep recipe creation separate from printing, heating, reservations and usage.
+  Preserve the existing roll, assignment and NFC authorities.
+- In the recipe dialog, distinguish present rolls from pending loads, protect
+  their occupied slots, show swatches, and require approval for replacement.
+  Follow the slicer's language and size the dialog to its contents.
+- Show mounted roll icons using the bound inventory, printer and spool UUID.
+  Keep the project preset and its edits intact when its name differs from the
+  original HA preset. Refresh sent recipes automatically and explain the NFC
+  scan and explicit placement confirmation on the phone.
+- Protect the project nozzle on reopen even when the selected preset matches
+  and no printer choice dialog appears. Retain manual printer synchronization
+  and the independent installed-nozzle check at print submission.
 - Record durable working instructions in this file; distinguish proposals in
   implementation plans from accepted project requirements.
 - Follow the repository's C++ style, cross-platform requirements, and test

@@ -115,7 +115,7 @@ inline bool v1_operation(const std::string &op, bool has_query)
         op == "profiles" || op == "profile-content" || op == "sync" ||
         op == "accounting" || op == "recovery") return true;
     if (has_query) return false;
-    if (op == "capabilities") return true;
+    if (op == "capabilities" || op == "loading-recipes") return true;
     const std::string cmd_prefix = "inventory/commands/";
     if (route_starts(op, cmd_prefix)) return inventory_command(op.substr(cmd_prefix.size()));
     const std::string job_prefix = "print-jobs/";

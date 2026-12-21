@@ -174,6 +174,9 @@ async def async_setup_nfc(hass, inventory, optional_nfc_scan=None):
             return  # Leave unrelated HA tags and automations alone.
         if optional_nfc_scan is not None and await optional_nfc_scan(owner, roll):
             return  # An explicitly opened check verifies identity without assigning a slot.
+        recipes = hass.data.get('quack_loading_recipes')
+        if recipes and recipes.scan_event(owner, device_id, roll, event):
+            return
         async with lock:
             broker.scan(device_id, roll, event_id=event.context.id,
                         fired_at=event.time_fired.timestamp())

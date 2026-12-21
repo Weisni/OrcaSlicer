@@ -5,6 +5,14 @@
 
 using namespace Slic3r::HaCredentialPolicy;
 
+TEST_CASE("Only the exact loading recipe resource receives HA credentials", "[HaCredentialPolicy][HaLoadingRecipe]")
+{
+    const std::string url = "http://homeassistant.local:8123/api/quack_materials/v1/loading-recipes";
+    CHECK(rest_v1_url(url) == url);
+    CHECK_THROWS(rest_v1_url(url + "/other"));
+    CHECK_THROWS(rest_v1_url(url + "?redirect=yes"));
+}
+
 TEST_CASE("HA credentials survive equivalent data directory spellings", "[HaCredentialPolicy][Regression]")
 {
 #ifdef _WIN32

@@ -23,6 +23,14 @@ struct Binding {
     std::string profile_context, profile_name, profile_sha256;
 };
 
+// A mounted spool can use a project-local profile with a different preset name.
+inline bool matches_roll(const Binding &binding, const std::string &uuid, const std::string &source,
+                         const nlohmann::json &snapshot)
+{
+    return !uuid.empty() && binding.spool_uuid == uuid && !source.empty() && binding.source == source &&
+           !binding.printer_id.empty() && snapshot.at("printer_id") == binding.printer_id;
+}
+
 template<class Lookup>
 std::string cached_display_name(const Binding &binding, const std::string &preset_name,
                                const std::string &source, const std::string &device,

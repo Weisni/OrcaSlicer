@@ -25,11 +25,12 @@ public:
 inline bool ha_inventory_demo_enabled() { return wxGetApp().app_config->get("ha_material_demo_enabled")=="1" || wxGetApp().app_config->get("ha_material_provider_enabled")=="1"; }
 // Worker callers capture credentials on the GUI thread before scheduling work.
 inline nlohmann::json ha_inventory_request_raw_with_token(const std::string &endpoint, const std::string &token,
-                                              const nlohmann::json *payload = nullptr, size_t maximum_bytes = 1024 * 1024) {
+                                              const nlohmann::json *payload, size_t maximum_bytes,
+                                              const std::function<bool()> &active) {
     const auto wire_endpoint = HaCredentialPolicy::rest_v1_url(endpoint);
     const auto body = payload ? payload->dump() : std::string();
     const bool posting = payload != nullptr;
-    return HaNetworkOperation::run([wire_endpoint, token, body, posting, maximum_bytes](const std::function<bool()>& canceled) {
+    return HaNetworkOperation::run([wire_endpoint, token, body, posting, maximum_bytes, active](const std::function<bool()>& canceled) {
     std::string response, transport_error; unsigned status=0;
     auto http=posting ? Http::post(wire_endpoint) : Http::get(wire_endpoint);
     if (!token.empty()) http.header("Authorization", "Bearer " + token);
@@ -38,7 +39,7 @@ inline nlohmann::json ha_inventory_request_raw_with_token(const std::string &end
     // Reuse successful resolutions and allow the cold lookup on the worker;
     // the bounded request remains cancellable through the loading dialog.
     http.share_dns_cache().tls_verify(true).follow_redirects(false).timeout_connect(15).timeout_max(20).size_limit(maximum_bytes)
-        .on_progress([&](Http::Progress, bool& cancel) { cancel = canceled(); })
+        .on_progress([&](Http::Progress, bool& cancel) { cancel = canceled() || (active && !active()); })
         .on_complete([&](std::string body,unsigned code){response=std::move(body);status=code;})
         .on_error([&](std::string body,std::string error,unsigned code){response=std::move(body);transport_error=std::move(error);status=code;}).perform_sync();
     const auto path_begin = wire_endpoint.find('/',wire_endpoint.find("://") + 3);
@@ -61,6 +62,11 @@ inline nlohmann::json ha_inventory_request_raw_with_token(const std::string &end
     }
     return nlohmann::json::parse(response);
     });
+}
+
+inline nlohmann::json ha_inventory_request_raw_with_token(const std::string &endpoint, const std::string &token,
+                                              const nlohmann::json *payload = nullptr, size_t maximum_bytes = 1024 * 1024) {
+    return ha_inventory_request_raw_with_token(endpoint, token, payload, maximum_bytes, {});
 }
 
 inline nlohmann::json ha_inventory_request_raw(const std::string &endpoint, const nlohmann::json *payload = nullptr,

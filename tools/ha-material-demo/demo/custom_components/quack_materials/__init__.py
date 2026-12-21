@@ -279,6 +279,7 @@ async def async_setup(hass, config):
             if not may_read(request.get('hass_user'), allowed):
                 return self.json({'error': 'Inventory access denied'}, status_code=403)
             return self.json({'api_version': 1, 'legacy_routes': True,
+                'ams_loading_recipes_v1': bool(assignment and physical),
                 'resource_print_transitions': True, 'rollover_preview': True,
                 'observed_rollover_settlement': True, 'stockless_print': True, 'rollover_reservation': False})
 
@@ -589,6 +590,7 @@ async def async_setup(hass, config):
     hass.http.register_view(RestObservedSettlementView())
     hass.http.register_view(RestRolloverPreviewView())
     await hass.http.async_register_static_paths([
+        StaticPathConfig('/quack-materials/loading_recipes.js', str(Path(__file__).with_name('loading_recipes.js')), False),
         StaticPathConfig('/quack-materials/card.js', str(Path(__file__).with_name('card.js')), False),
         StaticPathConfig('/quack-materials/inventory.js', str(Path(__file__).with_name('inventory.js')), False),
         StaticPathConfig('/quack-materials/color_picker.js', str(Path(__file__).with_name('color_picker.js')), False),
@@ -641,6 +643,9 @@ async def async_setup(hass, config):
         add_extra_js_url(hass, '/quack-materials/manual_preheat.js?v=20261015.3')
     from .filament_check import setup_filament_checks
     optional_nfc_scan = await setup_filament_checks(hass, store, settings, allowed)
+    if assignment and physical:
+        from .loading_recipes import setup_recipes
+        await setup_recipes(hass, settings, store, assignment, publish)
     if nfc_enabled:
         from .nfc_api import async_setup_nfc
         await async_setup_nfc(hass, store, optional_nfc_scan=optional_nfc_scan)

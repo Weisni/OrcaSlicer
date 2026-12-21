@@ -276,6 +276,40 @@
     }
   },
   "paths": {
+    "/loading-recipes": {
+      "post": {
+        "summary": "Plan AMS placement, read progress or confirm a physical roll",
+        "description": "Preview and creation use the paired printer and physical roll UUIDs. Only inventory managers can operate the loading session. Confirmation requires current recipe and slot revisions plus explicit placement.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["action"],
+                "properties": {
+                  "action": {"enum": ["preview","create","status","list","open","takeover","pause","cancel","finish","removed","arm","disarm","confirm"]},
+                  "printer": {"type": "string"},
+                  "id": {"type": "string", "format": "uuid"},
+                  "key": {"type": "string"},
+                  "revision": {"type": "integer"},
+                  "slot_revision": {"type": "integer"},
+                  "rows": {"type": "array", "items": {"type": "object", "required": ["spool_uuid","indices","estimated_mg"]}},
+                  "method": {"enum": ["Manuell","NFC"]},
+                  "placed": {"type": "boolean"}
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {"description": "Preview, list or current recipe progress"},
+          "400": {"description": "Invalid payload"},
+          "403": {"description": "Insufficient access"},
+          "409": {"description": "Changed recipe, placement or printer state"}
+        }
+      }
+    },
     "/capabilities": {
       "get": {
         "summary": "Negotiate the available REST contract",

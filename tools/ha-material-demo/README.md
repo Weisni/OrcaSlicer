@@ -10,6 +10,39 @@ print attempts and published material profiles. Quack keeps a replaceable read
 cache and durable pending request identities. Printer communication still uses
 Quack's ordinary native connection.
 
+## AMS loading recipes
+
+The paired provider and the slot assignment coordinator enable
+`POST /api/quack_materials/v1/loading-recipes`. Enable the supplied dashboard
+at `/dashboard-filament`, including its `loading` view. The integration registers
+the new card module. Reload an already open Companion or browser session after
+upgrading. Keep the existing NFC enrollment and set
+`filament_check_notify_service` to the intended Companion notify service.
+
+1. In QuackSlicer, select inventory rolls in **Filaments**, open **AMS loading
+   recipe**, review the proposed slots and send. Multiple indices using one
+   physical UUID share a single step. With no valid slice, review the project
+   selection and expect unknown quantities.
+2. The configured sync user can preview, create and check progress. Retrying the
+   same creation request with its original key returns the saved plan without a
+   second push. If delivery is uncertain, open `/dashboard-filament/loading`.
+3. Use an inventory administrator account on the phone. Open the plan, remove
+   displaced rolls when instructed and wait for the empty sensor report.
+   Arm a 90-second NFC check or identify the roll manually. On iPhone, hold
+   the top edge of the unlocked phone near the tag and tap the NFC notification.
+   Wait for a match, insert the roll and confirm the displayed code and slot
+   after the sensor detects filament. A scan alone never assigns a roll.
+4. Pause and resume as needed. Only the controlling device can confirm.
+   Use **Drucker & Slots** for uncertain assignments. Cancel leaves completed
+   physical changes intact. Quack checks the sent slots every three seconds.
+   Once all rolls are confirmed, tap **Abschließen** in HA. Quack closes the
+   dialog after verifying completion. Check the plate before printing.
+
+Recipes and steps live in additive SQLite tables. Back up the integration,
+dashboard and inventory database before upgrading. Keep the installed storage
+variant when applying the changes. The tests in `demo/tests/test_loading_recipes.py`
+and `demo/tests/test_loading_recipes.cjs` exercise simulated device I/O.
+
 ## Install and configure
 
 ### Relational storage on 0.13.12

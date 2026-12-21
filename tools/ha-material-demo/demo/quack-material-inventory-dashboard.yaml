@@ -14,6 +14,12 @@ views:
     cards:
       - type: custom:quack-inventory-card
         view: slots
+  - title: Laderezepte
+    path: loading
+    icon: mdi:format-list-checks
+    panel: true
+    cards:
+      - type: custom:quack-loading-recipes
   - title: Customers
     path: customers
     icon: mdi:account-group

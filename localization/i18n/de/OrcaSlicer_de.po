@@ -38651,3 +38651,173 @@ msgid ""
 msgstr ""
 "Verwerfungen vermeiden\n"
 "Wussten Sie, dass beim Drucken von Materialien, die zu Verwerfungen neigen, wie z.B. ABS, durch eine entsprechende Erhöhung der Heizbetttemperatur die Wahrscheinlichkeit von Verwerfungen verringert werden kann?"
+
+# AI Translated
+#: src/slic3r/GUI/HaLoadingRecipeDialog.hpp
+msgid "AMS loading recipe"
+msgstr "AMS-Laderezept"
+
+# AI Translated
+#: src/slic3r/GUI/HaLoadingRecipeDialog.hpp
+msgid "Select inventory rolls in Filaments first."
+msgstr "Wähle zuerst unter „Filamente“ Rollen aus deinem Bestand aus."
+
+# AI Translated
+#: src/slic3r/GUI/HaLoadingRecipeDialog.hpp
+msgid "Project selection · weights unknown"
+msgstr "Projektauswahl · Bedarf noch unbekannt"
+
+# AI Translated
+#: src/slic3r/GUI/HaLoadingRecipeDialog.hpp
+#, c-format
+msgid "Plate %d"
+msgstr "Platte %d"
+
+# AI Translated
+#: src/slic3r/GUI/HaLoadingRecipeDialog.hpp
+msgid "Send recipe to Home Assistant"
+msgstr "Laderezept an Home Assistant senden"
+
+# AI Translated
+#: src/slic3r/GUI/HaLoadingRecipeDialog.hpp
+msgid "Select a different AMS slot for each roll."
+msgstr "Wähle für jede Rolle einen eigenen AMS-Slot."
+
+# AI Translated
+#: src/slic3r/GUI/HaLoadingRecipeDialog.hpp
+msgid "Include occupied slots? Home Assistant will guide you through removal."
+msgstr "Belegte Slots verwenden? Home Assistant führt dich durch die Entnahme."
+
+# AI Translated
+#: src/slic3r/GUI/HaLoadingRecipeDialog.hpp
+msgid "Refresh loading progress"
+msgstr "Ladefortschritt aktualisieren"
+
+# AI Translated
+#: src/slic3r/GUI/HaLoadingRecipeDialog.hpp
+#, c-format
+msgid "Already loaded (%d)"
+msgstr "Bereits geladen (%d)"
+
+# AI Translated
+#: src/slic3r/GUI/HaLoadingRecipeDialog.hpp
+#, c-format
+msgid "To load (%d)"
+msgstr "Noch zu laden (%d)"
+
+# AI Translated
+#: src/slic3r/GUI/HaLoadingRecipeDialog.hpp
+msgid "available"
+msgstr "verfügbar"
+
+# AI Translated
+#: src/slic3r/GUI/HaLoadingRecipeDialog.hpp
+msgid "required"
+msgstr "benötigt"
+
+# AI Translated
+#: src/slic3r/GUI/HaLoadingRecipeDialog.hpp
+msgid "Low stock!"
+msgstr "Bestand knapp!"
+
+# AI Translated
+#: src/slic3r/GUI/HaLoadingRecipeDialog.hpp
+msgid "Unknown roll"
+msgstr "Unbekannte Rolle"
+
+# AI Translated
+#: src/slic3r/GUI/HaLoadingRecipeDialog.hpp
+msgid "Replace unknown roll"
+msgstr "Unbekannte Rolle ersetzen"
+
+# AI Translated
+#: src/slic3r/GUI/HaLoadingRecipeDialog.hpp
+#, c-format
+msgid "Replace %s"
+msgstr "%s ersetzen"
+
+# AI Translated
+#: src/slic3r/GUI/HaLoadingRecipeDialog.hpp
+msgid "Load here"
+msgstr "Hier einlegen"
+
+# AI Translated
+#: src/slic3r/GUI/HaLoadingRecipeDialog.hpp
+msgid "No compatible slot"
+msgstr "Kein passender Slot"
+
+# AI Translated
+#: src/slic3r/GUI/HaLoadingRecipeDialog.hpp
+msgid "Remove before loading"
+msgstr "Vor dem Laden entnehmen"
+
+# AI Translated
+#: src/slic3r/GUI/HaLoadingRecipeDialog.hpp
+#, c-format
+msgid "Confirmed rolls: %d of %d"
+msgstr "Bestätigte Rollen: %d von %d"
+
+# AI Translated
+#: src/slic3r/GUI/HaLoadingRecipeDialog.hpp
+msgid "Notification requested"
+msgstr "Benachrichtigung angefordert"
+
+# AI Translated
+#: src/slic3r/GUI/HaLoadingRecipeDialog.hpp
+msgid "Open the recipe in Home Assistant"
+msgstr "Rezept in Home Assistant öffnen"
+
+# AI Translated
+#: src/slic3r/GUI/HaLoadingRecipeDialog.hpp
+msgid "Confirmed"
+msgstr "Bestätigt"
+
+# AI Translated
+#: src/slic3r/GUI/HaLoadingRecipeDialog.hpp
+msgid "Remove old roll"
+msgstr "Alte Rolle entnehmen"
+
+# AI Translated
+#: src/slic3r/GUI/HaLoadingRecipeDialog.hpp
+msgid "Checking assignment"
+msgstr "Zuordnung wird geprüft"
+
+# AI Translated
+#: src/slic3r/GUI/HaLoadingRecipeDialog.hpp
+msgid "To load"
+msgstr "Noch zu laden"
+
+# AI Translated
+#: src/slic3r/GUI/HaLoadingRecipeDialog.hpp
+msgid "Check in Home Assistant"
+msgstr "In Home Assistant prüfen"
+
+# AI Translated
+#: src/slic3r/GUI/HaLoadingRecipeDialog.hpp
+msgid "Recipe cancelled in Home Assistant."
+msgstr "Rezept in Home Assistant abgebrochen."
+
+# AI Translated
+#: src/slic3r/GUI/HaLoadingRecipeDialog.hpp
+msgid "Loading complete."
+msgstr "Alle Rollen geladen."
+
+# AI Translated
+#: src/slic3r/GUI/HaLoadingRecipeDialog.hpp
+msgid "Recipe paused in Home Assistant."
+msgstr "Rezept in Home Assistant pausiert."
+
+# AI Translated
+#: src/slic3r/GUI/HaLoadingRecipeDialog.hpp
+msgid "All rolls confirmed. Finish the recipe in Home Assistant."
+msgstr "Alle Rollen bestätigt. Schließe das Rezept in Home Assistant ab."
+
+# AI Translated
+#: src/slic3r/GUI/HaLoadingRecipeDialog.hpp
+msgid "Loading progress updates automatically."
+msgstr "Der Ladefortschritt wird automatisch aktualisiert."
+
+# AI Translated
+#: src/slic3r/GUI/HaLoadingRecipeDialog.hpp
+msgid "Loading status unavailable. Retrying automatically."
+msgstr "Ladestatus nicht verfügbar. Neuer Versuch folgt automatisch."
