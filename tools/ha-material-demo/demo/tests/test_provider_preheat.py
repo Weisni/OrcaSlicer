@@ -63,7 +63,7 @@ class ProviderPreheatTests(unittest.TestCase):
 
     def preheat_phase(self):
         with self.store.connection() as db:
-            return json.loads(db.execute('SELECT data FROM job_preheat WHERE job_uuid=?', (self.job,)).fetchone()[0])['phase']
+            return db.execute('SELECT phase FROM job_preheat WHERE job_uuid=?', (self.job,)).fetchone()[0]
 
     def test_enabled_runtime_rejects_legacy_bypass_without_creating_dispatch(self):
         with self.assertRaises(Conflict): self.store.provider_job(self.request(False))
@@ -217,9 +217,9 @@ class ProviderPreheatTests(unittest.TestCase):
         self.now += 2701
         self.assertEqual(self.store.provider_job(self.request(False))['provider_job']['status'], 'prepared')
         with self.store.connection() as db:
-            row = db.execute('SELECT active,data FROM job_preheat WHERE job_uuid=?', (self.manual,)).fetchone()
+            row = db.execute('SELECT active,phase FROM job_preheat WHERE job_uuid=?', (self.manual,)).fetchone()
             self.assertEqual(row['active'], 0)
-            self.assertEqual(json.loads(row['data'])['phase'], 'expired')
+            self.assertEqual(row['phase'], 'expired')
 
     def test_stale_manual_telemetry_keeps_legacy_dispatch_blocked(self):
         self.manual_admission()
@@ -271,9 +271,9 @@ class ProviderPreheatTests(unittest.TestCase):
     def test_legacy_recovery_does_not_create_preheat_tables_or_advertise_capability(self):
         # An older database has no optional coordinator tables.
         with self.store.connection() as db:
-            db.execute('DROP TABLE IF EXISTS manual_preheat_attempts')
-            db.execute('DROP TABLE job_preheat_receipts')
-            db.execute('DROP TABLE job_preheat')
+            from custom_components.quack_materials.preheat_storage import SCHEMAS
+            for table in reversed(SCHEMAS):
+                db.execute('DROP TABLE IF EXISTS ' + table)
         self.store.preheat = None
         restored = restore_recovery(export_recovery(self.store), self.root/'legacy.db', settings=self.settings)
         with restored.connection() as db:

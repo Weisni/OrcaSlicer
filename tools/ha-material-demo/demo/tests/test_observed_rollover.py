@@ -88,7 +88,7 @@ class ObservedRolloverTests(unittest.TestCase):
         old = {k:v for k,v in self.request.items() if not k.startswith("successor")}
         result = self.store.dispatch("reconcile_observed",old)
         with self.store.connection() as db:
-            db.execute("UPDATE receipts SET payload=? WHERE request_key=?",
+            db.execute("UPDATE operation_receipts SET fingerprint=? WHERE request_key=?",
                        (json.dumps(old,sort_keys=True),old["request_key"]))
         current = {k:v for k,v in old.items() if k != "confirmed"}
         self.assertEqual(self.store.dispatch("reconcile_observed",current),result)

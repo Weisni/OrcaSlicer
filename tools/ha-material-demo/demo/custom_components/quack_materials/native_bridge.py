@@ -2,6 +2,13 @@
 import copy
 import hashlib
 import json
+from .receipt_storage import insert_receipt, read_receipt
+from .roll_metadata import save_roll
+from .native_graph import load_graph, save_graph
+from .material_journal import target
+from .job_allocations import save_allocations
+from .job_settlements import load_settlement, save_settlement
+from .event_storage import event_details
 import uuid
 from datetime import datetime, timezone
 from .receipts import digest, matches
@@ -32,12 +39,12 @@ class NativeBridge:
         receipt='native:'+hashlib.sha256(fingerprint.encode()).hexdigest()
         with self.connection() as db:
             db.execute('BEGIN IMMEDIATE')
-            prior=db.execute('SELECT payload FROM receipts WHERE request_key=?',(receipt,)).fetchone()
+            prior=read_receipt(db, receipt)
             if prior and matches(prior['payload'],fingerprint): return self.snapshot(db)
             if type(request.get('revision')) is not int or request['revision']!=self._revision(db):
                 raise Conflict('HA changed since last sync; local edits retained. Reconcile before retrying.')
-            previous=db.execute("SELECT data FROM bridge WHERE id='native'").fetchone()
-            previous=json.loads(previous['data'])['tables'] if previous else {t:[] for t in TABLES}
+            previous=load_graph(db)
+            previous=previous['tables'] if previous else {t:[] for t in TABLES}
             stockless={r['job_uuid'] for r in db.execute('SELECT job_uuid FROM stockless_print_attempts')}
             if stockless:
                 from .provider import normalized
@@ -70,7 +77,7 @@ class NativeBridge:
             oldevents=previous['stock_events']
             for s in tables['spools']:
                 ident=s['id']; uuid.UUID(ident)
-                row=db.execute('SELECT * FROM spools WHERE uuid=?',(ident,)).fetchone()
+                row=db.execute('SELECT * FROM spool_state WHERE uuid=?',(ident,)).fetchone()
                 old=oldspools.get(ident)
                 oldbalance=sum(e['delta_mg'] for e in oldevents if e['spool_id']==ident)
                 changed=not row or old!=s or oldbalance!=balances[ident]
@@ -85,8 +92,8 @@ class NativeBridge:
                 if s['status'] in ('archived','empty'):
                     db.execute('UPDATE slots SET spool_uuid=NULL,revision=revision+1 WHERE spool_uuid=?',(ident,))
                 elif row: db.execute('UPDATE slots SET revision=revision+1 WHERE spool_uuid=?',(ident,))
-                db.execute('INSERT INTO spools VALUES (?,?,?) ON CONFLICT(uuid) DO UPDATE SET data=excluded.data,remaining_mg=excluded.remaining_mg',
-                    (ident,json.dumps(existing),balances[ident]))
+                save_roll(db, ident, existing, amount=balances[ident])
+                target(db, ident, balances[ident], 'sync', 'legacy')
             oldjobs={j['id']:j for j in previous['print_jobs']}
             for j in tables['print_jobs']:
                 if j['id'] in stockless:continue
@@ -100,31 +107,34 @@ class NativeBridge:
                     if a.get('actual_weight_mg') is not None: consumption[a['spool_id']]=consumption.get(a['spool_id'],0)+weight(a['actual_weight_mg'])
                 state=j['state']; settlement=None
                 if state in ('completed','discarded'):
-                    settlement=json.dumps(dict(outcome='completed' if state=='completed' else 'failed',quality='estimated',consumption=consumption))
+                    settlement=dict(outcome='completed' if state=='completed' else 'failed',quality='estimated',consumption=consumption)
                 # The native schema cannot represent failure or measurement quality.
                 # A projected settlement returning through Quack must retain HA evidence.
-                canonical=db.execute('SELECT state,settlement,allocations FROM jobs WHERE uuid=?',(j['id'],)).fetchone()
+                canonical=db.execute('SELECT state,settlement,allocations FROM job_state WHERE uuid=?',(j['id'],)).fetchone()
                 if canonical and canonical['settlement']:
-                    recorded=json.loads(canonical['settlement'])
+                    recorded=load_settlement(db, j['id'])
                     if {k:v for k,v in recorded['consumption'].items() if v}!={k:v for k,v in consumption.items() if v}:
                         raise Conflict('Settled consumption differs from HA; reconcile explicitly')
-                    state=canonical['state']; settlement=canonical['settlement']
+                    state=canonical['state']; settlement=recorded
                     if not allocations and not any(recorded['consumption'].values()):
                         allocations=json.loads(canonical['allocations'])
-                db.execute('INSERT INTO jobs VALUES (?,?,?,?,?,?,?,?) ON CONFLICT(uuid) DO UPDATE SET name=excluded.name,state=excluded.state,allocations=excluded.allocations,settlement=excluded.settlement,updated_at=excluded.updated_at',
-                    (j['id'],'native:'+j['id'],j['job_name'],state,json.dumps(allocations),settlement,j.get('created_at',stamp()),j.get('updated_at',stamp())))
+                db.execute('INSERT INTO jobs VALUES (?,?,?,?,?,?) ON CONFLICT(uuid) DO UPDATE SET name=excluded.name,state=excluded.state,updated_at=excluded.updated_at',
+                    (j['id'],'native:'+j['id'],j['job_name'],state,j.get('created_at',stamp()),j.get('updated_at',stamp())))
+                if not canonical or not canonical['settlement']:
+                    save_settlement(db, j['id'], settlement)
+                save_allocations(db, j['id'], allocations)
                 if not canonical: db.execute('INSERT OR IGNORE INTO origins VALUES (?,?)',(j['id'],'quack_native'))
                 if j.get('customer_order_id'): db.execute('INSERT OR REPLACE INTO joblinks VALUES (?,?)',(j['id'],j['customer_order_id']))
-            db.execute("INSERT INTO bridge VALUES ('native',?) ON CONFLICT(id) DO UPDATE SET data=excluded.data",(json.dumps(bundle),))
+            save_graph(db, bundle)
             self.event(db,'native_sync',dict(spools=len(tables['spools']),jobs=len(tables['print_jobs']),orders=len(tables['customer_orders'])))
-            db.execute('INSERT INTO receipts VALUES (?,?,?)',(receipt,digest(fingerprint),'{}'))
+            insert_receipt(db, receipt, digest(fingerprint), {})
         return self.snapshot()
 
     def project_native(self,db,spools,jobs,revision):
         from .provider import DEFAULTS
-        row=db.execute("SELECT data FROM bridge WHERE id='native'").fetchone()
+        row=load_graph(db)
         if not row: return None
-        bundle=copy.deepcopy(json.loads(row['data'])); t=bundle['tables']
+        bundle=row; t=bundle['tables']
         # Older payment writes used JSON booleans; native SQLite rows require 0/1.
         # Normalize only the archive field in the projection, preserving history.
         for order in t['customer_orders']:
@@ -135,6 +145,8 @@ class NativeBridge:
         first=db.execute('SELECT created_at FROM events ORDER BY id LIMIT 1').fetchone()
         ts=first['created_at'] if first else '1970-01-01T00:00:00+00:00'
         byid={s['id']:s for s in t['spools']}
+        history = [(event, event_details(db, event['id'])) for event in db.execute(
+            "SELECT id,kind,created_at FROM events WHERE kind IN ('job_settlement','job_consumption_correction','create','weigh') ORDER BY id")]
         for s in spools:
             ident=s['uuid']; n=byid.get(ident)
             if n is None:
@@ -147,8 +159,7 @@ class NativeBridge:
             balance=sum(e['delta_mg'] for e in t['stock_events'] if e['spool_id']==ident)
             bookings=[]
             keys={e['operation_key'] for e in t['stock_events']}
-            for event in db.execute("SELECT id,kind,data,created_at FROM events WHERE kind IN ('job_settlement','job_consumption_correction','create','weigh') ORDER BY id"):
-                event_data=json.loads(event['data'])
+            for event, event_data in history:
                 if event['kind']=='job_settlement':
                     amount=event_data['settlement']['consumption'].get(ident,0)
                     key='ha-consumption:'+event_data['uuid']+':'+ident
@@ -163,7 +174,7 @@ class NativeBridge:
                     key='ha-lifecycle:'+str(event['id'])+':'+ident
                     if key not in keys:
                         bookings.append((key,None,event_data['delta_mg'],event['created_at'],'HA '+event_data['quality']+' '+event['kind'],'initial' if event['kind']=='create' else 'adjustment'))
-            target=s['remaining_mg']-sum(b[2] for b in bookings)
+            target=s['book_balance_mg']-sum(b[2] for b in bookings)
             if balance!=target:
                 # Global revisions include metadata/profile edits. A projected
                 # reconciliation must retain its identity and creation time when
@@ -181,9 +192,8 @@ class NativeBridge:
         # Job updated_at can change after a later metadata/cost edit. Preserve
         # the actual lifecycle event times instead of moving print completion.
         starts, finishes, terminals = {}, {}, {}
-        for event in db.execute("SELECT kind,data,created_at FROM events WHERE kind IN ('observed_provider_start','observed_start','observed_terminal','job_settlement') ORDER BY id"):
-            data=json.loads(event['data'])
-            ident=data.get('uuid')
+        for event in db.execute("SELECT kind,subject_uuid,created_at FROM events WHERE kind IN ('observed_provider_start','observed_start','observed_terminal','job_settlement') ORDER BY id"):
+            ident=event['subject_uuid']
             if not ident: continue
             target=(finishes if event['kind']=='job_settlement' else
                     terminals if event['kind']=='observed_terminal' else starts)
@@ -199,6 +209,7 @@ class NativeBridge:
             # both new and legacy rows before the native SQLite graph check.
             for field,value in DEFAULTS['print_jobs'].items():
                 native.setdefault(field,value)
+            native.setdefault('created_at', j['created_at'])
             native['customer_order_id']=j.get('customer_order_uuid')
             native['state']={'paused':'printing','failed':'completed' if j['settlement'] else 'needs_review'}.get(j['state'],j['state'])
             if j['settlement'] and not native.get('completed_at'):
@@ -251,6 +262,11 @@ class NativeBridge:
                         material_price_per_kg_micros=s.get('material_price_per_kg_micros',20000000),cost_currency=s.get('price_currency','EUR'))
                     n['estimated_material_cost_micros']=booked_material_cost(n['material_price_per_kg_micros'],a['weight_mg'])
                     t['allocations'].append(n)
+                # The Slicer exports every SQLite column during round-trip validation.
+                # Match its defaults for legacy rows that have no saved snapshot.
+                for field, value in (('spool_name', ''), ('manufacturer', ''),
+                                     ('material_type', ''), ('estimated_material_cost_micros', 0)):
+                    n.setdefault(field, value)
                 # Historical product/profile/price snapshots are immutable. Only
                 # the explicit settlement quantity changes for an existing allocation.
                 if j['settlement']:
@@ -275,9 +291,9 @@ class NativeBridge:
         from .store import Conflict
         with self.connection() as db:
             db.execute('BEGIN IMMEDIATE')
-            row=db.execute("SELECT data FROM bridge WHERE id='native'").fetchone()
+            row=load_graph(db)
             if not row: raise Conflict('Open Quack Filament Manager once to initialize the shared demo')
-            bundle=json.loads(row['data']); tables=bundle['tables']
+            bundle=row; tables=bundle['tables']
             if request.get('uuid'):
                 order=next((o for o in tables['customer_orders'] if o['id']==request['uuid']),None)
                 if not order: raise ValueError('Unknown order UUID')
@@ -291,6 +307,6 @@ class NativeBridge:
                 customer=str(uuid.uuid4()); order=dict(id=str(uuid.uuid4()),customer_id=customer,title=title,currency='EUR',status='active',archived=0,created_at=stamp(),updated_at=stamp())
                 tables['customers'].append(dict(id=customer,name=str(request.get('customer','Demo customer'))[:256]))
                 tables['customer_orders'].append(order)
-            db.execute("UPDATE bridge SET data=? WHERE id='native'",(json.dumps(bundle),))
+            save_graph(db, bundle)
             self.event(db,'order',dict(order_uuid=order['id']))
             return dict(uuid=order['id'])

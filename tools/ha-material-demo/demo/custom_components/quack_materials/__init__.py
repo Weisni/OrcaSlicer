@@ -14,12 +14,15 @@ async def async_setup(hass, config):
     from functools import partial
     from datetime import timedelta
     from .store import Store, Conflict
-    from .access import ROLL_PERMISSIONS, may_read, may_write, validate_delegated_action
+    from .access import MANAGER_ACTIONS, ROLL_PERMISSIONS, inventory_manager, manage_inventory
+    from .access import may_read, may_write, validate_delegated_action
     from .roll_permissions import PermissionConflict, RollPermissions, is_permission_owner
     from .read_api import materials, native_page, profile, sync, profile_content
     from .recovery import export_recovery
     from .accounting import accounting
-    from .receipts import compact_legacy_receipts
+    from .order_reminders import open_orders, record_delivery, reminder_plan, reminder_recipient
+    from .order_reminder_push import order_push_payload, resolve_order_reminder_service
+    from zoneinfo import ZoneInfo
     if 'quack_materials' in config and 'quack_material_demo' in config:
         raise ValueError('Configure only one material inventory integration')
     settings = config.get('quack_materials', config.get('quack_material_demo')) or {}
@@ -44,6 +47,16 @@ async def async_setup(hass, config):
     if database not in ('quack_material_inventory.sqlite3','quack_material_demo.sqlite3'): raise ValueError('Use a dedicated inventory database filename')
     allowed=settings.get('allowed_sync_users',[])
     if not isinstance(allowed,list) or any(not isinstance(v,str) or not re.fullmatch(r'[a-zA-Z0-9_-]{1,64}',v) for v in allowed): raise ValueError('Invalid synchronization user IDs')
+    managers = settings.get('inventory_manager_users', [])
+    if not isinstance(managers, list) or any(not isinstance(v, str) or not re.fullmatch(r'[a-zA-Z0-9_-]{1,64}', v) for v in managers):
+        raise ValueError('Invalid inventory manager user IDs')
+    sync_users = frozenset(allowed)
+
+    def permits_read(user):
+        return may_read(user, sync_users) or inventory_manager(user, managers)
+
+    def permits_management(user):
+        return manage_inventory(user, settings)
     allowed_roll_create=settings.get('allowed_roll_create_users',[])
     if not isinstance(allowed_roll_create,list) or any(
         not isinstance(v,str) or not re.fullmatch(r'[a-zA-Z0-9_-]{1,64}',v)
@@ -52,22 +65,21 @@ async def async_setup(hass, config):
         raise ValueError('Invalid roll creation user IDs')
     if not set(allowed_roll_create).issubset(allowed):
         raise ValueError('Roll creation users must already have inventory access')
-    permissions = RollPermissions(hass, allowed_roll_create, allowed)
-    await permissions.load()
-
-    def can_delegate(user, permission):
-        return bool(permission and permissions.eligible(user) and permissions.enabled(user.id, permission))
     catalog=Path(__file__).with_name('profile_catalog.json')
     if catalog.is_file():
         settings['profile_catalog']=await hass.async_add_executor_job(lambda: json.loads(catalog.read_text(encoding='utf-8')))
     store = await hass.async_add_executor_job(partial(Store,hass.config.path('.storage',database),seed_demo=mode=='demo',settings=settings))
+    permissions = RollPermissions(hass, allowed_roll_create, allowed, store)
+    await permissions.load()
+
+    def can_delegate(user, permission):
+        return bool(permission and permissions.eligible(user) and permissions.enabled(user.id, permission))
     if mode in ('pilot','release'):
         settings.setdefault('restart_resume_window_seconds', 180)
         settings.setdefault('restart_resume_unique_daily', True)
         settings.setdefault('restart_timezone', getattr(hass.config, 'time_zone', 'UTC'))
         from .restart_recovery import RestartRecovery
         store.restart_recovery=await hass.async_add_executor_job(partial(RestartRecovery,store,boot_at=boot_at))
-    await hass.async_add_executor_job(compact_legacy_receipts, store)
     hass.data['quack_materials'] = store
     hass.data['quack_material_demo'] = store  # One store; legacy in-process compatibility.
     observer_lock = asyncio.Lock()
@@ -131,7 +143,7 @@ async def async_setup(hass, config):
         requires_auth = True
 
         async def get(self, request):
-            if not may_read(request.get('hass_user'),allowed):
+            if not permits_read(request.get('hass_user')):
                 return self.json({'error':'Inventory access denied'},status_code=403)
             try:
                 return self.json(await hass.async_add_executor_job(materials, store, dict(getattr(request, 'query', {}))))
@@ -148,7 +160,7 @@ async def async_setup(hass, config):
         reader = staticmethod(native_page)
 
         async def get(self, request):
-            if not may_read(request.get('hass_user'), allowed):
+            if not permits_read(request.get('hass_user')):
                 return self.json({'error': 'Inventory access denied'}, status_code=403)
             try:
                 return self.json(await hass.async_add_executor_job(self.reader, store, dict(getattr(request, 'query', {}))))
@@ -175,9 +187,10 @@ async def async_setup(hass, config):
         async def apply(self, request, action, bind=lambda data: data):
             user=request.get('hass_user')
             permission = ROLL_PERMISSIONS.get(action)
-            delegated = can_delegate(user, permission)
-            authorized = (may_read(user, allowed) if action == 'label'
-                          else delegated or may_write(user, allowed, action))
+            delegated = not permits_management(user) and can_delegate(user, permission)
+            authorized = (permits_read(user) if action == 'label'
+                          else delegated or may_write(user, sync_users, action)
+                          or action in MANAGER_ACTIONS and inventory_manager(user, managers))
             if not authorized:
                 return self.json({'error': 'Inventory write access denied'}, status_code=403)
             try:
@@ -200,7 +213,11 @@ async def async_setup(hass, config):
 
                 if not check_delegation():
                     return self.json({'error': 'Inventory write access denied'}, status_code=403)
-                if assignment and action not in ('label', 'rainbow_preview'):
+                if action == 'order_status':
+                    return self.json(await hass.async_add_executor_job(store.dispatch, action, data))
+                if action in ('quick_order', 'order_reminder_schedule'):
+                    result = await hass.async_add_executor_job(store.dispatch, action, data)
+                elif assignment and action not in ('label', 'rainbow_preview'):
                     async with assignment.lock:
                         bookkeeping=action in ('order_paid','order_cost_items','restart_confirmation','discard_provider') or (action=='provider_job' and isinstance(data,dict) and data.get('command') in ('dispatch_result','bind_external_id'))
                         replay=await hass.async_add_executor_job(store.provider_request_recorded,action,data)
@@ -276,7 +293,7 @@ async def async_setup(hass, config):
         requires_auth = True
 
         async def get(self, request):
-            if not may_read(request.get('hass_user'), allowed):
+            if not permits_read(request.get('hass_user')):
                 return self.json({'error': 'Inventory access denied'}, status_code=403)
             return self.json({'api_version': 1, 'legacy_routes': True,
                 'ams_loading_recipes_v1': bool(assignment and physical),
@@ -291,7 +308,7 @@ async def async_setup(hass, config):
         async def post(self, request):
             from .rest_v1 import preview_rollover
             from .rollover_plan import RolloverPlanError
-            if not may_read(request.get('hass_user'), allowed):
+            if not permits_read(request.get('hass_user')):
                 return self.json({'error': 'Inventory access denied'}, status_code=403)
             try:
                 length = getattr(request, 'content_length', None)
@@ -309,6 +326,14 @@ async def async_setup(hass, config):
             except (ValueError, KeyError, TypeError):
                 return self.json({'error': 'Invalid stock plan request', 'code':'invalid_request'}, status_code=400)
 
+    class ProfileVariantView(ActionView):
+        url = '/api/quack_materials/profile_variant'
+        extra_urls = ['/api/quack_material_demo/profile_variant', '/api/quack_materials/v1/profiles/variants']
+        name = 'api:quack_materials:profile_variant'
+
+        async def post(self, request):
+            return await self.apply(request, 'profile_variant')
+
     class InventoryView(HomeAssistantView):
         url = '/api/quack_materials/inventory'
         extra_urls = ['/api/quack_material_demo/inventory', '/api/quack_materials/v1/inventory']
@@ -317,9 +342,10 @@ async def async_setup(hass, config):
 
         async def get(self,request):
             user=request.get('hass_user')
-            if not may_read(user,allowed): return self.json({'error':'Inventory access denied'},status_code=403)
-            data=await hass.async_add_executor_job(store.management_snapshot)
-            data['can_edit']=bool(user and user.is_admin)
+            if not permits_read(user): return self.json({'error':'Inventory access denied'},status_code=403)
+            can_edit=permits_management(user)
+            data=await hass.async_add_executor_job(store.management_snapshot, can_edit)
+            data['can_edit']=can_edit
             data['can_manage_roll_permissions']=is_permission_owner(user)
             data['can_manage_ams'] = bool(assignment and data['can_edit'])
             data['roll_permissions'] = {permission: data['can_edit'] or can_delegate(user, permission)
@@ -348,7 +374,7 @@ async def async_setup(hass, config):
         requires_auth = True
 
         async def get(self, request, job_uuid):
-            if not may_read(request.get('hass_user'), allowed):
+            if not permits_read(request.get('hass_user')):
                 return self.json({'error': 'Inventory access denied'}, status_code=403)
             try:
                 preheat_path(request, job_uuid)
@@ -366,11 +392,11 @@ async def async_setup(hass, config):
 
         async def post(self, request, job_uuid, command):
             user = request.get('hass_user')
-            if not may_read(user, allowed):
+            if not permits_read(user):
                 return self.json({'error': 'Inventory access denied'}, status_code=403)
             # Quack's configured sync identity may skip its own attempt; the
             # coordinator still checks its instance and version. Extensions are admin-only.
-            if command == 'extend' and not getattr(user, 'is_admin', False):
+            if command == 'extend' and not permits_management(user):
                 return self.json({'error': 'Administrator access required'}, status_code=403)
             try:
                 preheat_path(request, job_uuid)
@@ -403,7 +429,7 @@ async def async_setup(hass, config):
         requires_auth = True
 
         async def get(self, request):
-            if not may_read(request.get('hass_user'), allowed):
+            if not permits_read(request.get('hass_user')):
                 return self.json({'error': 'Inventory access denied'}, status_code=403)
             try:
                 manual_preheat_path(request)
@@ -420,7 +446,7 @@ async def async_setup(hass, config):
         requires_auth = True
 
         async def post(self, request, command):
-            if not getattr(request.get('hass_user'), 'is_admin', False):
+            if not permits_management(request.get('hass_user')):
                 return self.json({'error': 'Administrator access required'}, status_code=403)
             try:
                 manual_preheat_path(request)
@@ -450,7 +476,7 @@ async def async_setup(hass, config):
         reader = staticmethod(profile)
 
         async def get(self, request):
-            if not may_read(request.get('hass_user'), allowed):
+            if not permits_read(request.get('hass_user')):
                 return self.json({'error': 'Inventory access denied'}, status_code=403)
             try:
                 return self.json(await hass.async_add_executor_job(self.reader, store, dict(getattr(request, 'query', {}))))
@@ -465,6 +491,78 @@ async def async_setup(hass, config):
         name = 'api:quack_material_demo:profile_content'
         reader = staticmethod(profile_content)
 
+    class WorkspaceView(HomeAssistantView):
+        url = '/api/quack_materials/workspace/{resource}'
+        extra_urls = ['/api/quack_material_demo/workspace/{resource}']
+        name = 'api:quack_materials:workspace'
+        requires_auth = True
+
+        async def get(self, request, resource):
+            from .workspace import workspace
+            from .consumption_report import consumption_report, manage_consumption_groups
+            from .filament_properties import manage_filament_properties
+            from .order_status import read_order_status
+
+            user = request.get('hass_user')
+            if not permits_read(user):
+                return self.json({'error': 'Inventory access denied'}, status_code=403)
+            can_edit = permits_management(user)
+            query = dict(getattr(request, 'query', {}))
+            view = query.get('view')
+            try:
+                if resource == 'consumption':
+                    return self.json(await hass.async_add_executor_job(consumption_report, store, request.query))
+                if resource == 'consumption-groups':
+                    if not can_edit:
+                        return self.json({'error': 'Inventory access denied'}, status_code=403)
+                    return self.json(await hass.async_add_executor_job(manage_consumption_groups, store))
+                if resource == 'filament-properties':
+                    if not can_edit:
+                        return self.json({'error': 'Inventory access denied'}, status_code=403)
+                    return self.json(await hass.async_add_executor_job(manage_filament_properties, store))
+                if resource == 'order-status':
+                    return self.json(await hass.async_add_executor_job(read_order_status, store, query))
+                if resource != 'data':
+                    return self.json({'error': 'Unknown workspace resource'}, status_code=404)
+                data = await hass.async_add_executor_job(workspace, store, query, can_edit)
+            except (ValueError, KeyError, TypeError):
+                return self.json({'error': 'Invalid workspace query'}, status_code=400)
+
+            data['can_edit']=can_edit
+            data['can_manage_roll_permissions']=is_permission_owner(user)
+            data['can_manage_ams'] = bool(assignment and data['can_edit'])
+            data['roll_permissions'] = {permission: data['can_edit'] or can_delegate(user, permission)
+                                        for permission in dict.fromkeys(ROLL_PERMISSIONS.values())}
+            data['can_create_roll'] = data['roll_permissions']['create']
+            data['rest_v1_routes']=True
+            if view in ('prints', 'sync') and preheat_runtime is not None and job_preheat_enabled:
+                data['job_preheats'] = await hass.async_add_executor_job(preheat_runtime.core.summaries)
+            if view in ('rolls', 'slots') and assignment and can_edit:
+                from .slot_api import assignment_status
+                data['printer_assignment'] = await assignment_status(hass, assignment)
+            return self.json(data)
+
+        async def post(self, request, resource):
+            from .consumption_report import manage_consumption_groups
+            from .filament_properties import manage_filament_properties
+
+            writers = {'consumption-groups': manage_consumption_groups, 'filament-properties': manage_filament_properties}
+            if resource not in writers:
+                return self.json({'error': 'Unknown workspace resource'}, status_code=404)
+            user = request.get('hass_user')
+            if not (permits_management(user)):
+                return self.json({'error': 'Inventory access denied'}, status_code=403)
+            try:
+                payload = await request.json()
+                if not isinstance(payload, dict):
+                    raise ValueError('Ungültige Eingabe.')
+                result = await hass.async_add_executor_job(writers[resource], store, payload)
+                return self.json(result)
+            except Conflict as error:
+                return self.json({'error': str(error)}, status_code=409)
+            except (ValueError, KeyError, TypeError, AttributeError) as error:
+                return self.json({'error': str(error)}, status_code=400)
+
     class AccountingView(HomeAssistantView):
         url = '/api/quack_materials/accounting'
         extra_urls = ['/api/quack_material_demo/accounting', '/api/quack_materials/v1/accounting']
@@ -472,7 +570,7 @@ async def async_setup(hass, config):
         requires_auth = True
 
         async def get(self, request):
-            if not may_read(request.get('hass_user'), allowed):
+            if not permits_read(request.get('hass_user')):
                 return self.json({'error': 'Inventory access denied'}, status_code=403)
             try:
                 return self.json(await hass.async_add_executor_job(accounting, store, dict(getattr(request, 'query', {}))))
@@ -526,17 +624,70 @@ async def async_setup(hass, config):
             if inspect.isawaitable(result):await result
         notified_reviews.clear();notified_reviews.update(current)
 
+    order_reminder_lock = asyncio.Lock()
+    order_reminder_revision = -1
+    order_reminder_user = await hass.async_add_executor_job(reminder_recipient, store) if mode != 'demo' else None
+    order_timezone_name = getattr(hass.config, 'time_zone', None) or 'UTC'
+    order_timezone = timezone.utc if order_timezone_name == 'UTC' else ZoneInfo(order_timezone_name)
+
+    async def publish_order_reminders(orders, revision):
+        nonlocal order_reminder_revision
+        import inspect
+        from homeassistant.exceptions import HomeAssistantError
+
+        async with order_reminder_lock:
+            if revision < order_reminder_revision:
+                return
+            order_reminder_revision = revision
+            dismiss, due = await hass.async_add_executor_job(
+                reminder_plan, store, orders, datetime.now(order_timezone))
+            if not (dismiss or due):
+                return
+            from homeassistant.components import persistent_notification
+            for ident in dismiss:
+                result = persistent_notification.async_dismiss(hass, ident)
+                if inspect.isawaitable(result):
+                    await result
+                await hass.async_add_executor_job(record_delivery, store, ident)
+            for ident, occurrence, title, message in due:
+                if order_reminder_user:
+                    push_service = await resolve_order_reminder_service(hass, order_reminder_user, allowed)
+                    if not push_service:
+                        continue
+                    try:
+                        await hass.services.async_call('notify', push_service,
+                            order_push_payload(ident, title, message), blocking=True)
+                    except HomeAssistantError:
+                        logging.getLogger(__name__).warning('Could not send print order notification to the assigned Companion app')
+                        continue
+                    await hass.async_add_executor_job(record_delivery, store, ident, occurrence, False)
+                    result = persistent_notification.async_dismiss(hass, ident)
+                    if inspect.isawaitable(result):
+                        await result
+                    continue
+                result = persistent_notification.async_create(hass, message, title=title, notification_id=ident)
+                if inspect.isawaitable(result):
+                    await result
+                await hass.async_add_executor_job(record_delivery, store, ident, occurrence)
+
     async def publish(*_):
         data = await hass.async_add_executor_job(store.snapshot)
         recovery=getattr(store,'restart_recovery',None)
         data['restart_reviews']=await hass.async_add_executor_job(recovery.reviews) if recovery else []
         if mode!='demo':
+            pending_orders = open_orders(data.get('orders', []))
+            push_service = await resolve_order_reminder_service(hass, order_reminder_user, allowed) if order_reminder_user else None
             hass.states.async_set('sensor.quack_material_inventory',len(data['spools']),{
                 'friendly_name':'Quack material inventory','mode':mode,'revision':data['revision'],
                 'print_attempt_count':len(data['jobs']),'pending_review_count':sum(j['state']=='needs_review' for j in data['jobs']),
                 'pending_restart_review_count':len(data['restart_reviews']),
                 'assigned_slot_count':sum(bool(s['spool_uuid']) for s in data['slots']),
-                'printer_commands_enabled':assignment is not None})
+                'printer_commands_enabled':assignment is not None,
+                'open_order_count':len(pending_orders), 'order_reminder_push_ready':push_service is not None})
+            try:
+                await publish_order_reminders(pending_orders, data['revision'])
+            except Exception:
+                logging.getLogger(__name__).exception('Could not update the open print order reminder')
         else:
             hass.states.async_set('sensor.quack_material_demo', len(data['spools']), {
                 'friendly_name': 'Quack material demo', 'demo_mode': True,
@@ -574,6 +725,7 @@ async def async_setup(hass, config):
     hass.http.register_view(DemoView())
     hass.http.register_view(ActionView())
     hass.http.register_view(InventoryView())
+    hass.http.register_view(WorkspaceView())
     hass.http.register_view(RollPermissionsView())
     hass.http.register_view(NativeSnapshotView())
     hass.http.register_view(ProfileView())
@@ -581,6 +733,7 @@ async def async_setup(hass, config):
     hass.http.register_view(AccountingView())
     hass.http.register_view(IncrementalSyncView())
     hass.http.register_view(ProfileContentView())
+    hass.http.register_view(ProfileVariantView())
     hass.http.register_view(PreheatView())
     hass.http.register_view(PreheatCommandView())
     hass.http.register_view(ManualPreheatView())
@@ -593,6 +746,7 @@ async def async_setup(hass, config):
         StaticPathConfig('/quack-materials/loading_recipes.js', str(Path(__file__).with_name('loading_recipes.js')), False),
         StaticPathConfig('/quack-materials/card.js', str(Path(__file__).with_name('card.js')), False),
         StaticPathConfig('/quack-materials/inventory.js', str(Path(__file__).with_name('inventory.js')), False),
+        StaticPathConfig('/quack-materials/consumption_charts.js', str(Path(__file__).with_name('consumption_charts.js')), False),
         StaticPathConfig('/quack-materials/color_picker.js', str(Path(__file__).with_name('color_picker.js')), False),
         StaticPathConfig('/quack-materials/nfc.js', str(Path(__file__).with_name('nfc.js')), False),
         StaticPathConfig('/quack-materials/slot_picker.js', str(Path(__file__).with_name('slot_picker.js')), False),

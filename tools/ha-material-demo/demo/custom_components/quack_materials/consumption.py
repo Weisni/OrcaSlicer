@@ -1,5 +1,11 @@
 """Durable approximation of cancelled consumption and explicit corrections."""
 import json
+from .receipt_storage import insert_receipt, read_receipt
+from .roll_metadata import save_roll
+from .job_settlements import load_settlement, save_settlement
+from .dispatch_storage import dispatch_bindings
+from .event_storage import event_details
+from .material_journal import book_balance, move
 from datetime import datetime
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 
@@ -18,7 +24,7 @@ class Consumption:
     def record_print_progress(self, db, ident, telemetry):
         if not isinstance(telemetry, dict):
             return
-        start = db.execute("SELECT created_at FROM events WHERE kind='observed_provider_start' AND json_extract(data,'$.uuid')=? ORDER BY id LIMIT 1", (ident,)).fetchone()
+        start = db.execute("SELECT created_at FROM events WHERE kind='observed_provider_start' AND subject_uuid=? ORDER BY id LIMIT 1", (ident,)).fetchone()
         if not start:
             return
         def fresh(field):
@@ -34,8 +40,8 @@ class Consumption:
         total = number(telemetry.get('total_layers'), 1000000)
         if percent == 0:
             layer = None  # A previous attempt's layer may still be published at start.
-        previous = db.execute("SELECT data FROM events WHERE kind='observed_progress' AND json_extract(data,'$.uuid')=? ORDER BY id DESC LIMIT 1",(ident,)).fetchone()
-        data = json.loads(previous['data']) if previous else {'uuid':ident}
+        previous = db.execute("SELECT id FROM events WHERE kind='observed_progress' AND subject_uuid=? ORDER BY id DESC LIMIT 1",(ident,)).fetchone()
+        data = event_details(db, previous['id']) if previous else {'uuid':ident}
         before = dict(data)
         if percent is not None and percent >= Decimal(str(data.get('progress_percent',0))):
             data['progress_percent'] = float(percent)
@@ -46,14 +52,13 @@ class Consumption:
             self.event(db, 'observed_progress', data)
 
     def cancelled_estimate(self, db, ident):
-        intent = db.execute('SELECT bindings FROM provider_dispatch WHERE job_uuid=?', (ident,)).fetchone()
         # Progress cannot establish which manually swapped roll supplied filament.
-        if intent and any(binding.get('manual_external') is True for binding in json.loads(intent['bindings'])):
+        if any(binding.get('manual_external') is True for binding in dispatch_bindings(db, ident)):
             return None
-        row = db.execute("SELECT data FROM events WHERE kind='observed_progress' AND json_extract(data,'$.uuid')=? ORDER BY id DESC LIMIT 1",(ident,)).fetchone()
+        row = db.execute("SELECT id FROM events WHERE kind='observed_progress' AND subject_uuid=? ORDER BY id DESC LIMIT 1",(ident,)).fetchone()
         if not row:
             return None
-        sample = json.loads(row['data'])
+        sample = event_details(db, row['id'])
         if 'progress_percent' in sample:
             numerator = Decimal(str(sample['progress_percent'])); denominator = Decimal(100)
             method = 'progress_percent_v1'
@@ -62,7 +67,7 @@ class Consumption:
             method = 'layer_fraction_v1'
         else:
             return None
-        job = db.execute('SELECT allocations FROM jobs WHERE uuid=?',(ident,)).fetchone()
+        job = db.execute('SELECT allocations FROM job_state WHERE uuid=?',(ident,)).fetchone()
         planned = {}
         for allocation in json.loads(job['allocations']):
             roll = allocation['spool_uuid']
@@ -86,34 +91,37 @@ class Consumption:
         fingerprint=canonical_request('correct_consumption',request)
         with self.connection() as db:
             db.execute('BEGIN IMMEDIATE')
-            receipt=db.execute('SELECT * FROM receipts WHERE request_key=?',(key,)).fetchone()
+            receipt=read_receipt(db, key)
             if receipt:
                 if not matches(receipt['payload'],fingerprint):raise Conflict('Correction key reused')
-                return json.loads(receipt['result'])
+                return receipt['result']
             if request['revision']!=self._revision(db):raise Conflict('HA changed; reload before correction')
-            job=db.execute('SELECT * FROM jobs WHERE uuid=?',(ident,)).fetchone()
+            job=db.execute('SELECT * FROM job_state WHERE uuid=?',(ident,)).fetchone()
             source=db.execute('SELECT source FROM origins WHERE job_uuid=?',(ident,)).fetchone()
             if not job or not job['settlement'] or not source or source['source']!='quack_provider':
                 raise Conflict('Only a settled provider print can be corrected')
-            old=json.loads(job['settlement'])
+            old=load_settlement(db, ident)
             if set(quantities)!=set(old['consumption']) or not quantities:
                 raise ValueError('Provide exactly the originally allocated rolls')
             deltas={roll:old['consumption'][roll]-amount for roll,amount in quantities.items()}
             for roll,delta in deltas.items():
-                row=db.execute('SELECT remaining_mg FROM spools WHERE uuid=?',(roll,)).fetchone()
-                reserved=sum(a['weight_mg'] for other in db.execute('SELECT allocations FROM jobs WHERE settlement IS NULL')
+                row=db.execute('SELECT remaining_mg FROM spool_state WHERE uuid=?',(roll,)).fetchone()
+                reserved=sum(a['weight_mg'] for other in db.execute('SELECT allocations FROM job_state WHERE settlement IS NULL')
                     for a in json.loads(other['allocations']) if a['spool_uuid']==roll)
-                if not row or row['remaining_mg']+delta<reserved or row['remaining_mg']+delta>10**10:
+                if not row or book_balance(db, roll)[0]+delta>10**10:
                     raise Conflict('Correction conflicts with available stock')
             for roll,delta in deltas.items():
-                row=db.execute('SELECT * FROM spools WHERE uuid=?',(roll,)).fetchone()
+                row=db.execute('SELECT * FROM spool_state WHERE uuid=?',(roll,)).fetchone()
                 data=json.loads(row['data']);data['weight_quality']='estimated'
-                remaining=row['remaining_mg']+delta
+                remaining=book_balance(db, roll)[0]+delta
+                if delta:
+                    move(db, roll, delta, 'correction', request['quality'], job=ident, key=f'correction:{key}:{roll}')
                 if data.get('status')!='archived':data['status']='active' if remaining else 'empty'
-                db.execute('UPDATE spools SET data=?,remaining_mg=? WHERE uuid=?',(json.dumps(data),remaining,roll))
+                save_roll(db, roll, data)
             settlement={**old,'quality':request['quality'],'consumption':quantities,'corrected':True}
-            db.execute('UPDATE jobs SET settlement=?,updated_at=? WHERE uuid=?',(json.dumps(settlement,sort_keys=True),stamp(),ident))
+            db.execute('UPDATE jobs SET updated_at=? WHERE uuid=?',(stamp(),ident))
+            save_settlement(db, ident, settlement)
             self.event(db,'job_consumption_correction',dict(uuid=ident,before=old,settlement=settlement,stock_deltas=deltas))
             result={'accepted':True,'job_uuid':ident,'revision':self._revision(db)}
-            db.execute('INSERT INTO receipts VALUES (?,?,?)',(key,digest(fingerprint),json.dumps(result)))
+            insert_receipt(db, key, digest(fingerprint), result)
             return result

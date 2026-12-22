@@ -3,12 +3,21 @@ import copy
 import json
 import math
 import uuid
+from collections import Counter
 
+from .receipt_storage import insert_receipt, read_receipt
+from .roll_metadata import save_roll
+from .native_graph import load_graph, save_graph, table_rows
 from .native_bridge import TABLES, stamp
 from .explicit_sync import FIELDS, CANONICAL, validate_fields
 from .receipts import canonical_request, digest, matches
 from .read_api import provider_view
 from .profiles import detach_incompatible_profile
+from .material_journal import book_balance, book_consumption, move, reserved
+from .job_allocations import save_allocations
+from .job_settlements import load_settlement, save_settlement
+from .dispatch_storage import insert_dispatch, save_stockless, stockless_details
+from .event_storage import event_details
 
 
 OPEN = {'reserved', 'printing', 'needs_review'}
@@ -125,7 +134,7 @@ class Provider:
         """An already accepted request may be replayed during a pending assignment."""
         if action not in ('native_apply','provider_apply','provider_delta','provider_job') or not isinstance(request,dict):return False
         with self.connection() as db:
-            row=db.execute('SELECT payload FROM receipts WHERE request_key=?',(request.get('request_key'),)).fetchone()
+            row=read_receipt(db, request.get('request_key'))
             return bool(row and matches(row['payload'],canonical_request(action,request)))
 
     def _settle_provider_cancelled(self,db,ident):
@@ -137,29 +146,33 @@ class Provider:
     def _settle_provider_finish(self,db,ident,name,outcome='completed',estimate=None,dispatch_status='observing'):
         """A correlated successful print settles its reserved estimate exactly once."""
         intent=db.execute("SELECT * FROM provider_dispatch WHERE job_uuid=? AND status=? AND print_name=?",(ident,dispatch_status,name)).fetchone()
-        job=db.execute('SELECT * FROM jobs WHERE uuid=?',(ident,)).fetchone()
+        job=db.execute('SELECT * FROM job_state WHERE uuid=?',(ident,)).fetchone()
         if not intent or not job or job['settlement']:return
         allocations=json.loads(job['allocations']);consumption={}
         for a in allocations:consumption[a['spool_uuid']]=consumption.get(a['spool_uuid'],0)+a['weight_mg']
-        if estimate is not None:consumption=estimate[0]
+        if estimate is not None:
+            consumption=estimate[0]
+            for spool, amount in consumption.items():
+                row=db.execute('SELECT remaining_mg FROM spool_state WHERE uuid=?',(spool,)).fetchone()
+                if not row or amount > row['remaining_mg'] - reserved(db, spool, ident):
+                    self.event(db, 'provider_settlement_review',
+                               dict(job_uuid=ident, reason='estimated cancellation conflicts with stock'))
+                    return
         if not consumption:return
-        for spool,amount in consumption.items():
-            row=db.execute('SELECT remaining_mg FROM spools WHERE uuid=?',(spool,)).fetchone()
-            reserved=sum(a['weight_mg'] for other in db.execute('SELECT allocations FROM jobs WHERE settlement IS NULL AND uuid<>?',(ident,))
-                         for a in json.loads(other['allocations']) if a['spool_uuid']==spool)
-            if not row or amount>row['remaining_mg']-reserved:
-                self.event(db,'provider_settlement_review',dict(job_uuid=ident,reason='estimated consumption conflicts with stock'))
-                return
-        for spool,amount in consumption.items():
-            row=db.execute('SELECT * FROM spools WHERE uuid=?',(spool,)).fetchone()
-            metadata=json.loads(row['data']);remaining=row['remaining_mg']-amount;metadata['weight_quality']='estimated'
+        native = table_rows(db, 'allocations')
+        book_consumption(db, ident, allocations, consumption, 'estimated',
+                         native)
+        for spool in consumption:
+            row=db.execute('SELECT * FROM spool_state WHERE uuid=?',(spool,)).fetchone()
+            metadata=json.loads(row['data']);remaining=row['remaining_mg'];metadata['weight_quality']='estimated'
             if not remaining:
                 metadata['status']='empty'
                 db.execute('UPDATE slots SET spool_uuid=NULL,revision=revision+1 WHERE spool_uuid=?',(spool,))
-            db.execute('UPDATE spools SET data=?,remaining_mg=? WHERE uuid=?',(json.dumps(metadata),remaining,spool))
+            save_roll(db, spool, metadata)
         settlement=dict(outcome=outcome,quality='estimated',consumption=consumption)
         if estimate is not None:settlement['estimation']=estimate[1]
-        db.execute("UPDATE jobs SET state=?,settlement=?,updated_at=? WHERE uuid=?",(outcome,json.dumps(settlement,sort_keys=True),stamp(),ident))
+        db.execute("UPDATE jobs SET state=?,updated_at=? WHERE uuid=?",(outcome,stamp(),ident))
+        save_settlement(db, ident, settlement)
         self.event(db,'job_settlement',dict(uuid=ident,settlement=settlement))
 
     def provider_apply(self, request):
@@ -172,7 +185,7 @@ class Provider:
         before,new=indexed(request['before']),indexed(request['bundle'])
         with self.connection() as db:
             db.execute('BEGIN IMMEDIATE')
-            prior=db.execute('SELECT payload FROM receipts WHERE request_key=?',(key,)).fetchone()
+            prior=read_receipt(db, key)
             if prior:
                 if not matches(prior['payload'],fingerprint):raise Conflict('Provider request key reused')
                 return self.snapshot(db)
@@ -182,7 +195,7 @@ class Provider:
             if not same_graph(request['before'],current):raise Conflict('Provider baseline does not match HA authority')
             self._commit_provider_graph(db,before,request['bundle'])
             self.event(db,'provider_apply',dict(request_key=key))
-            db.execute('INSERT INTO receipts VALUES (?,?,?)',(key,digest(fingerprint),'{}'))
+            insert_receipt(db, key, digest(fingerprint), {})
             result=self.snapshot(db)
             if len(json.dumps(result['native_bundle'],separators=(',',':'),ensure_ascii=False).encode())>1024*1024:raise ValueError('Native projection exceeds import limit')
             return result
@@ -202,10 +215,10 @@ class Provider:
         if len(fingerprint.encode())>1000000:raise ValueError('Provider delta exceeds limit')
         with self.connection() as db:
             db.execute('BEGIN IMMEDIATE')
-            prior=db.execute('SELECT * FROM receipts WHERE request_key=?',(key,)).fetchone()
+            prior=read_receipt(db, key)
             if prior:
                 if not matches(prior['payload'],fingerprint):raise Conflict('Provider request key reused')
-                receipt=json.loads(prior['result'])
+                receipt=prior['result']
                 return dict(accepted=True,request_key=key,accepted_revision=receipt['accepted_revision'],revision=self._revision(db))
             if request['revision']>self._revision(db):raise Conflict('Provider revision is ahead of HA')
             snapshot=self.snapshot(db)
@@ -244,7 +257,7 @@ class Provider:
             self._commit_provider_graph(db,before,bundle)
             self.event(db,'provider_delta',dict(request_key=key,changed_rows=len(changes)))
             revision=self._revision(db)
-            db.execute('INSERT INTO receipts VALUES (?,?,?)',(key,digest(fingerprint),json.dumps(dict(accepted_revision=revision))))
+            insert_receipt(db, key, digest(fingerprint), dict(accepted_revision=revision))
             return dict(accepted=True,request_key=key,accepted_revision=revision,revision=revision)
 
     def _commit_provider_graph(self,db,before,bundle):
@@ -254,25 +267,32 @@ class Provider:
         new=indexed(bundle,max_rows=None)
         balances=self._validate_provider_graph(db,before,new,bundle)
         tables=bundle['tables']
+        prior_balances = Counter()
+        for event in before['stock_events'].values():
+            prior_balances[event['spool_id']] += event['delta_mg']
         for s in tables['spools']:
-            ident=s['id']; row=db.execute('SELECT * FROM spools WHERE uuid=?',(ident,)).fetchone()
+            ident=s['id']; row=db.execute('SELECT * FROM spool_state WHERE uuid=?',(ident,)).fetchone()
             old=before['spools'].get((ident,))
-            if old and normalized('spools',old)==normalized('spools',s) and row['remaining_mg']==balances[ident]:continue
+            changed_stock = not old or prior_balances[ident] != balances[ident]
+            if old and normalized('spools',old)==normalized('spools',s) and not changed_stock:continue
             metadata=json.loads(row['data']) if row else dict(uuid=ident,created_at=s.get('created_at',stamp()),demo=self.settings.get('mode') not in ('pilot','release'))
             for field in FIELDS:
                 if field in s:metadata[CANONICAL.get(field,field)]=s[field]
             metadata.update(preset_revision='installed-local',profile_unresolved=not bool(s['filament_preset_id'].strip()),
                 bambu_material='Bambu '+s['material_type'] if s['material_type'] in ('PLA','PETG') else None)
-            if not row or row['remaining_mg']!=balances[ident]:metadata['weight_quality']='estimated'
-            db.execute('INSERT INTO spools VALUES (?,?,?) ON CONFLICT(uuid) DO UPDATE SET data=excluded.data,remaining_mg=excluded.remaining_mg',
-                (ident,json.dumps(metadata),balances[ident]))
+            if changed_stock:metadata['weight_quality']='estimated'
+            save_roll(db, ident, metadata, amount=max(0, balances[ident]) if changed_stock else None)
+            if changed_stock:
+                previous_book, _ = book_balance(db, ident)
+                if not old or balances[ident] != previous_book:
+                    move(db, ident, balances[ident] - previous_book, 'sync', 'legacy')
             detach_incompatible_profile(db,ident,s)
-            if s['status'] in ('archived','empty'):
+            if s['status'] in ('archived','empty') and (not old or old['status'] != s['status']):
                 db.execute('UPDATE slots SET spool_uuid=NULL,revision=revision+1 WHERE spool_uuid=?',(ident,))
             elif not old or any(old.get(f)!=s.get(f) for f in ('material_type','filament_preset_id','color_hex')):
                 db.execute('UPDATE slots SET revision=revision+1 WHERE spool_uuid=?',(ident,))
         for j in tables['print_jobs']:
-            ident=j['id']; canonical=db.execute('SELECT * FROM jobs WHERE uuid=?',(ident,)).fetchone()
+            ident=j['id']; canonical=db.execute('SELECT * FROM job_state WHERE uuid=?',(ident,)).fetchone()
             allocations=[]; consumption={}
             for a in tables['allocations']:
                 if a['job_id']!=ident:continue
@@ -282,10 +302,10 @@ class Provider:
                 if a.get('actual_weight_mg') is not None:consumption[a['spool_id']]=consumption.get(a['spool_id'],0)+a['actual_weight_mg']
             state=j['state']; settlement=None
             if canonical and canonical['settlement']:
-                state=canonical['state'];settlement=canonical['settlement']
+                state=canonical['state'];settlement=load_settlement(db, ident)
                 allocations=json.loads(canonical['allocations'])
             elif state in TERMINAL:
-                settlement=json.dumps(dict(outcome='completed' if state=='completed' else 'failed',quality='estimated',consumption=consumption),sort_keys=True)
+                settlement=dict(outcome='completed' if state=='completed' else 'failed',quality='estimated',consumption=consumption)
             elif canonical:
                 old_native=before['print_jobs'].get((ident,))
                 old_alloc=[a for a in before['allocations'].values() if a['job_id']==ident]
@@ -294,13 +314,16 @@ class Provider:
                     allocations=json.loads(canonical['allocations'])
                     # Paused is projected as printing; retain HA's finer state.
                     if canonical['state']=='paused' and state=='printing':state='paused'
-            db.execute('INSERT INTO jobs VALUES (?,?,?,?,?,?,?,?) ON CONFLICT(uuid) DO UPDATE SET name=excluded.name,state=excluded.state,allocations=excluded.allocations,settlement=excluded.settlement,updated_at=excluded.updated_at',
-                (ident,'provider:'+ident,j['job_name'],state,json.dumps(allocations),settlement,j.get('created_at',stamp()),j.get('updated_at',stamp())))
+            db.execute('INSERT INTO jobs VALUES (?,?,?,?,?,?) ON CONFLICT(uuid) DO UPDATE SET name=excluded.name,state=excluded.state,updated_at=excluded.updated_at',
+                (ident,'provider:'+ident,j['job_name'],state,j.get('created_at',stamp()),j.get('updated_at',stamp())))
+            if not canonical or not canonical['settlement']:
+                save_settlement(db, ident, settlement)
+            save_allocations(db, ident, allocations)
             if settlement:db.execute("UPDATE provider_dispatch SET status='terminal',updated_at=? WHERE job_uuid=?",(stamp(),ident))
             if not canonical:db.execute('INSERT INTO origins VALUES (?,?)',(ident,'quack_provider'))
             if j.get('customer_order_id'):db.execute('INSERT OR REPLACE INTO joblinks VALUES (?,?)',(ident,j['customer_order_id']))
             else:db.execute('DELETE FROM joblinks WHERE job_uuid=?',(ident,))
-        db.execute("INSERT INTO bridge VALUES ('native',?) ON CONFLICT(id) DO UPDATE SET data=excluded.data",(json.dumps(bundle),))
+        save_graph(db, bundle)
 
     def _validate_provider_graph(self,db,before,new,bundle):
         from .store import Conflict,weight
@@ -337,7 +360,11 @@ class Provider:
             event_keys.add(text(e['operation_key'],256))
             if e['event_type'] not in ('initial','set_remaining','adjustment','refill','consumption'):raise ValueError('Invalid stock event type')
             balances[e['spool_id']]+=e['delta_mg']
-            if weight(e['balance_after_mg'])!=balances[e['spool_id']]:raise Conflict('Stock event balance does not conserve quantity')
+            amount = e['balance_after_mg']
+            if type(amount) is not int or amount != balances[e['spool_id']]:
+                raise Conflict('Stock event balance does not conserve quantity')
+            if amount < 0 and (e['id'],) not in before['stock_events']:
+                raise Conflict('A negative stock balance requires HA settlement evidence')
             if e.get('job_id') and e['job_id'] not in jobs:raise ValueError('Unknown stock job')
             if e.get('allocation_id') and (e['allocation_id'],) not in new['allocations']:raise ValueError('Unknown stock allocation')
             if e.get('allocation_id'):
@@ -351,7 +378,8 @@ class Provider:
             old=before['spools'].get((ident,))
             old_balance=sum(e['delta_mg'] for e in before['stock_events'].values() if e['spool_id']==ident)
             lifecycle_changed=not old or old_balance!=balances[ident] or any(old.get(f)!=s.get(f) for f in ('status','nominal_capacity_mg'))
-            if lifecycle_changed and (weight(balances[ident])>s['nominal_capacity_mg'] or s['status']=='empty' and balances[ident] or s['status']=='active' and not balances[ident]):
+            physical = max(0, balances[ident])
+            if lifecycle_changed and (weight(physical)>s['nominal_capacity_mg'] or s['status']=='empty' and physical or s['status']=='active' and not physical):
                 raise ValueError('Roll stock contradicts capacity or status')
         stockless_ids = {row['job_uuid'] for row in db.execute('SELECT job_uuid FROM stockless_print_attempts')}
         job_keys=set()
@@ -384,6 +412,7 @@ class Provider:
                 if (not old or old.get('customer_order_id')!=j['customer_order_id']) and order['currency']!=j.get('cost_currency','EUR'):
                     raise Conflict('Customer-order currency does not match the print-job currency')
         allocation_keys=set();actual={}
+        new_or_increased_holds = set()
         for a in new['allocations'].values():
             identity(a['id'])
             if a['job_id'] not in jobs or a['spool_id'] not in spools:raise ValueError('Unknown allocation identity')
@@ -398,7 +427,14 @@ class Provider:
             old_job=before['print_jobs'].get((a['job_id'],))
             if not old and old_job and old_job['state']!='reserved':raise Conflict('Cannot append allocations to a started or settled job')
             if job['state'] in OPEN:
-                if spools[a['spool_id']]['status']!='active':raise Conflict('Cannot reserve inactive stock')
+                existing_hold = bool(old and old_job and old_job['state'] in OPEN and old['spool_id'] == a['spool_id']
+                                     and old['filament_index'] == a['filament_index'] and old['estimated_weight_mg'] >= amount)
+                previous_spool = before['spools'].get((a['spool_id'],), {})
+                status = spools[a['spool_id']]['status']
+                if status != 'active' and (not existing_hold or previous_spool.get('status') != status):
+                    raise Conflict('Cannot reserve inactive stock')
+                if not existing_hold:
+                    new_or_increased_holds.add(a['spool_id'])
                 reserved[a['spool_id']]+=amount
                 if a.get('actual_weight_mg') is not None:raise Conflict('Unsettled allocation cannot contain consumption')
             if old and before['print_jobs'][(old['job_id'],)]['state']!='reserved':
@@ -407,8 +443,8 @@ class Provider:
                 if before['print_jobs'][(a['job_id'],)]['state'] in TERMINAL and old.get('actual_weight_mg')!=a.get('actual_weight_mg'):raise Conflict('Settled consumption is immutable')
             if a.get('actual_weight_mg') is not None:
                 token=(a['job_id'],a['spool_id']);actual[token]=actual.get(token,0)+weight(a['actual_weight_mg'])
-        for ident,amount in reserved.items():
-            if amount>balances[ident]:raise Conflict('Reservations exceed available stock')
+        for ident in new_or_increased_holds:
+            if reserved[ident]>balances[ident]:raise Conflict('Reservations exceed available stock')
         for j in jobs.values():
             old=before['print_jobs'].get((j['id'],))
             if old and old['state'] not in TERMINAL and j['state'] in TERMINAL:
@@ -461,20 +497,20 @@ class Provider:
         fingerprint=canonical_request('edit_print_status',request)
         with self.connection() as db:
             db.execute('BEGIN IMMEDIATE')
-            prior=db.execute('SELECT * FROM receipts WHERE request_key=?',(key,)).fetchone()
+            prior=read_receipt(db, key)
             if prior:
                 if not matches(prior['payload'],fingerprint):raise Conflict('Status request key reused')
-                return json.loads(prior['result'])
+                return prior['result']
             if request['revision']!=self._revision(db):raise Conflict('HA changed; reload before editing status')
-            job=db.execute('SELECT state FROM jobs WHERE uuid=?',(ident,)).fetchone()
+            job=db.execute('SELECT state FROM job_state WHERE uuid=?',(ident,)).fetchone()
             if not job:raise ValueError('Unknown print job')
-            previous=db.execute("SELECT data FROM events WHERE kind='print_status_edited' AND json_extract(data,'$.uuid')=? ORDER BY id DESC LIMIT 1",(ident,)).fetchone()
-            old=json.loads(previous['data'])['state'] if previous else job['state']
+            previous=db.execute("SELECT id FROM events WHERE kind='print_status_edited' AND subject_uuid=? ORDER BY id DESC LIMIT 1",(ident,)).fetchone()
+            old=event_details(db, previous['id'])['state'] if previous else job['state']
             # Retain the physical observer link and all settlement data. Subsequent
             # telemetry still tracks this attempt; snapshots retain the explicit edit.
             self.event(db,'print_status_edited',dict(uuid=ident,previous_state=old,state=outcome))
             result=dict(uuid=ident,state=outcome)
-            db.execute('INSERT INTO receipts VALUES (?,?,?)',(key,digest(fingerprint),json.dumps(result)))
+            insert_receipt(db, key, digest(fingerprint), result)
             return result
 
     def set_print_status(self,request):
@@ -496,12 +532,12 @@ class Provider:
         fingerprint=canonical_request('set_print_status' if manual else 'reconcile_provider',request)
         with self.connection() as db:
             db.execute('BEGIN IMMEDIATE')
-            prior=db.execute('SELECT * FROM receipts WHERE request_key=?',(key,)).fetchone()
+            prior=read_receipt(db, key)
             if prior:
                 if not matches(prior['payload'],fingerprint):raise Conflict('Reconciliation key reused')
-                return json.loads(prior['result'])
+                return prior['result']
             if request['revision']!=self._revision(db):raise Conflict('HA changed; reload before reconciliation')
-            job=db.execute('SELECT * FROM jobs WHERE uuid=?',(ident,)).fetchone()
+            job=db.execute('SELECT * FROM job_state WHERE uuid=?',(ident,)).fetchone()
             source=db.execute('SELECT source FROM origins WHERE job_uuid=?',(ident,)).fetchone()
             intent=db.execute('SELECT status FROM provider_dispatch WHERE job_uuid=?',(ident,)).fetchone()
             if not job or not source or source['source']!='quack_provider' or job['settlement']:
@@ -512,27 +548,27 @@ class Provider:
                 raise Conflict('Printer still reports this attempt active; wait for its end before closing it')
             if not manual and (job['state']!='needs_review' or not intent or intent['status']!='terminal'):
                 raise Conflict('Only an unsettled observed terminal provider attempt can be reconciled')
-            terminal=next((data for event in db.execute("SELECT data FROM events WHERE kind='observed_terminal' ORDER BY id DESC")
-                           if (data:=json.loads(event['data'])).get('uuid')==ident),None)
-            if not manual and (not terminal or terminal.get('outcome') not in ('failed','finish')):
+            terminal=db.execute("SELECT outcome FROM events WHERE kind='observed_terminal' AND subject_uuid=? "
+                                "ORDER BY id DESC LIMIT 1", (ident,)).fetchone()
+            if not manual and (not terminal or terminal['outcome'] not in ('failed','finish')):
                 raise Conflict('A known finished or failed printer outcome is required; uncertain dispatches stay pending')
             allocations=json.loads(job['allocations'])
             if not allocations or set(consumption)!={a['spool_uuid'] for a in allocations}:
                 raise ValueError('Consumption must cover exactly the known allocated rolls')
-            for spool,amount in consumption.items():
-                row=db.execute('SELECT * FROM spools WHERE uuid=?',(spool,)).fetchone()
-                other_reserved=sum(a['weight_mg'] for other in db.execute('SELECT allocations FROM jobs WHERE settlement IS NULL AND uuid<>?',(ident,))
-                                   for a in json.loads(other['allocations']) if a['spool_uuid']==spool)
-                if not row or amount>row['remaining_mg']-other_reserved:
-                    raise Conflict('Consumption conflicts with remaining stock or other reservations')
-                remaining=row['remaining_mg']-amount
+            native = table_rows(db, 'allocations')
+            book_consumption(db, ident, allocations, consumption, quality,
+                             native)
+            for spool in consumption:
+                row=db.execute('SELECT * FROM spool_state WHERE uuid=?',(spool,)).fetchone()
+                remaining=row['remaining_mg']
                 metadata=json.loads(row['data']);metadata['weight_quality']=quality
                 if not remaining:
                     if metadata.get('status')!='archived':metadata['status']='empty'
                     db.execute('UPDATE slots SET spool_uuid=NULL,revision=revision+1 WHERE spool_uuid=?',(spool,))
-                db.execute('UPDATE spools SET data=?,remaining_mg=? WHERE uuid=?',(json.dumps(metadata),remaining,spool))
+                save_roll(db, spool, metadata)
             settlement=dict(outcome=outcome,quality=quality,consumption=consumption)
-            db.execute('UPDATE jobs SET state=?,settlement=?,updated_at=? WHERE uuid=?',(outcome,json.dumps(settlement,sort_keys=True),stamp(),ident))
+            db.execute('UPDATE jobs SET state=?,updated_at=? WHERE uuid=?',(outcome,stamp(),ident))
+            save_settlement(db, ident, settlement)
             if manual:
                 # Detach the closed attempt, retaining the last physical busy state.
                 db.execute("UPDATE observations SET job_uuid=NULL WHERE job_uuid=?",(ident,))
@@ -540,7 +576,7 @@ class Provider:
                 self.event(db,'manual_print_status',dict(uuid=ident,previous_state=job['state'],outcome=outcome))
             self.event(db,'job_settlement',dict(uuid=ident,settlement=settlement))
             result=dict(uuid=ident,state=outcome)
-            db.execute('INSERT INTO receipts VALUES (?,?,?)',(key,digest(fingerprint),json.dumps(result)))
+            insert_receipt(db, key, digest(fingerprint), result)
             return result
 
     @staticmethod
@@ -573,7 +609,7 @@ class Provider:
             slot = slots.get(binding['slot'])
             if not slot or slot['spool_uuid'] != roll or slot['revision'] != binding['revision']:
                 raise Conflict('HA slot changed; reopen the print dialog')
-            spool = db.execute('SELECT data,remaining_mg FROM spools WHERE uuid=?',(roll,)).fetchone()
+            spool = db.execute('SELECT data,remaining_mg FROM spool_state WHERE uuid=?',(roll,)).fetchone()
             if not spool or spool['remaining_mg'] <= 0:
                 raise Conflict('Select an active mounted roll')
             meta = json.loads(spool['data'])
@@ -614,10 +650,9 @@ class Provider:
             if plan['mode'] != 'rollover':
                 raise Conflict('A successor is unnecessary for this estimate')
             evidence['successor'] = successor
-        bridge = db.execute("SELECT data FROM bridge WHERE id='native'").fetchone()
-        if not bridge:
+        bundle = load_graph(db)
+        if not bundle:
             raise Conflict('Initialize the HA inventory before printing')
-        bundle = json.loads(bridge['data'])
         jobs = bundle['tables']['print_jobs']
         if any(j['id'] == ident for j in jobs):
             raise Conflict('Print attempt already exists; retry its original request')
@@ -625,12 +660,11 @@ class Provider:
         job_key = 'stockless:' + ident
         jobs.append(dict(id=ident, idempotency_key=job_key, job_name=print_name, printer_id=physical,
                          state='reserved', created_at=timestamp, updated_at=timestamp))
-        db.execute('INSERT INTO jobs VALUES (?,?,?,?,?,NULL,?,?)',
-                   (ident,job_key,print_name,'reserved','[]',timestamp,timestamp))
+        db.execute('INSERT INTO jobs VALUES (?,?,?,?,?,?)',
+                   (ident,job_key,print_name,'reserved',timestamp,timestamp))
         db.execute('INSERT INTO origins VALUES (?,?)',(ident,'quack_provider'))
-        db.execute('INSERT INTO stockless_print_attempts VALUES (?,?)',
-                   (ident,json.dumps(evidence,sort_keys=True)))
-        db.execute("UPDATE bridge SET data=? WHERE id='native'",(json.dumps(bundle),))
+        save_stockless(db, ident, evidence)
+        save_graph(db, bundle)
         return dict(job_uuid=ident,status='reserved',printer_id=physical)
 
     def provider_job(self,request):
@@ -644,19 +678,19 @@ class Provider:
         if len(fingerprint)>20000:raise ValueError('Job request exceeds limit')
         with self.connection() as db:
             db.execute('BEGIN IMMEDIATE')
-            prior=db.execute('SELECT * FROM receipts WHERE request_key=?',(key,)).fetchone()
+            prior=read_receipt(db, key)
             if prior:
                 if not matches(prior['payload'],fingerprint):raise Conflict('Job request key reused')
-                result=self.snapshot(db);result['provider_job']=json.loads(prior['result'])
+                result=self.snapshot(db);result['provider_job']=prior['result']
                 current=db.execute('SELECT status FROM provider_dispatch WHERE job_uuid=?',(ident,)).fetchone()
                 if current:
                     result['provider_job']['status']=current['status']
                 elif command == 'reserve_untracked':
-                    current_job = db.execute('SELECT state FROM jobs WHERE uuid=?',(ident,)).fetchone()
+                    current_job = db.execute('SELECT state FROM job_state WHERE uuid=?',(ident,)).fetchone()
                     result['provider_job']['status'] = current_job['state'] if current_job else 'discarded'
                 return provider_view(result) if response=='provider' else result
-            job=db.execute('SELECT * FROM jobs WHERE uuid=?',(ident,)).fetchone()
-            stockless=db.execute('SELECT bindings FROM stockless_print_attempts WHERE job_uuid=?',(ident,)).fetchone()
+            job=db.execute('SELECT * FROM job_state WHERE uuid=?',(ident,)).fetchone()
+            stockless=stockless_details(db, ident)
             intent=db.execute('SELECT * FROM provider_dispatch WHERE job_uuid=?',(ident,)).fetchone()
             if command=='reserve_untracked':
                 if job:
@@ -673,9 +707,9 @@ class Provider:
                         and db.execute("SELECT 1 FROM job_preheat WHERE job_uuid=? AND active=1",(ident,)).fetchone()):
                     raise Conflict('Cancel the active HA preheat before releasing this attempt')
                 settlement = dict(outcome='failed',quality='estimated',consumption={},confirmation='stockless_cancelled_before_prepare')
-                db.execute('UPDATE jobs SET state=?,settlement=?,updated_at=? WHERE uuid=?',
-                           ('discarded',json.dumps(settlement,sort_keys=True),stamp(),ident))
-                result = dict(job_uuid=ident,status='discarded',printer_id=json.loads(stockless['bindings'])['printer_id'])
+                db.execute('UPDATE jobs SET state=?,updated_at=? WHERE uuid=?', ('discarded',stamp(),ident))
+                save_settlement(db, ident, settlement)
+                result = dict(job_uuid=ident,status='discarded',printer_id=stockless['printer_id'])
             elif command=='prepare_print':
                 if set(data)-{'printer_id','allocations','print_name','preheat'}:raise ValueError('Invalid prepare data')
                 preheat=getattr(self,'preheat',None)
@@ -694,7 +728,7 @@ class Provider:
                 mapped=json.loads(job['allocations'])
                 bindings=data.get('allocations')
                 if stockless:
-                    original = json.loads(stockless['bindings'])
+                    original = stockless
                     if (mapped or original['printer_id'] != physical or original['print_name'] != data.get('print_name',job['name'])
                             or original['rows'] != self._stockless_bindings(db,bindings)):
                         raise Conflict('Confirmed stockless print bindings changed; reopen the print dialog')
@@ -746,7 +780,7 @@ class Provider:
                     guard=getattr(self,'preheat_guard',None)
                     if guard is not None and guard.has_active_manual_in_transaction(db,physical):
                         raise Conflict('Stop the active HA preheat attempt before printing')
-                db.execute('INSERT INTO provider_dispatch VALUES (?,?,?,?,?,?)',(ident,physical,'prepared',print_name,json.dumps(bindings),stamp()))
+                insert_dispatch(db, ident, physical, 'prepared', print_name, bindings, stamp())
                 result=dict(job_uuid=ident,status='prepared',printer_id=physical)
             elif command=='dispatch_result':
                 from .upload_review import validate_result
@@ -758,9 +792,12 @@ class Provider:
                 else:status=data['outcome']
                 db.execute('UPDATE provider_dispatch SET status=?,updated_at=? WHERE job_uuid=?',(status,stamp(),ident))
                 if status=='rejected':
-                    settlement=json.dumps(dict(outcome='failed',quality='estimated',consumption={}),sort_keys=True)
-                    db.execute('UPDATE jobs SET state=?,settlement=?,updated_at=? WHERE uuid=?',('discarded',settlement,stamp(),ident))
-                elif status in ('accepted','uncertain'):db.execute('UPDATE jobs SET state=?,updated_at=? WHERE uuid=? AND settlement IS NULL',('printing' if status=='accepted' else 'needs_review',stamp(),ident))
+                    db.execute('UPDATE jobs SET state=?,updated_at=? WHERE uuid=?',('discarded',stamp(),ident))
+                    save_settlement(db, ident, dict(outcome='failed',quality='estimated',consumption={}))
+                elif status in ('accepted','uncertain'):
+                    db.execute('UPDATE jobs SET state=?,updated_at=? WHERE uuid=? AND '
+                               'NOT EXISTS (SELECT 1 FROM job_settlements WHERE job_uuid=jobs.uuid)',
+                               ('printing' if status=='accepted' else 'needs_review',stamp(),ident))
                 result=dict(job_uuid=ident,status=status,printer_id=intent['printer_id'])
             elif command=='bind_external_id':
                 if set(data)!={'provider','kind','value'}:raise ValueError('Invalid external job identifier')
@@ -770,12 +807,12 @@ class Provider:
                 old=next((r for r in rows if all(r.get(k)==data[k] for k in ('provider','kind','value'))),None)
                 if old and old['job_id']!=ident:raise Conflict('External identity already belongs to another job')
                 if not old:rows.append({**data,'job_id':ident,'created_at':stamp()})
-                db.execute("UPDATE bridge SET data=? WHERE id='native'",(json.dumps(bundle),))
+                save_graph(db, bundle)
                 result=dict(job_uuid=ident,status=intent['status'],printer_id=intent['printer_id'])
             else:raise ValueError('Unknown provider job command')
             if command == 'dispatch_result' and 'failure' in data:
                 self.event(db, 'provider_upload_error', dict(uuid=ident, **data['failure']))
             self.event(db,'provider_job',dict(job_uuid=ident,command=command,result=result))
-            db.execute('INSERT INTO receipts VALUES (?,?,?)',(key,digest(fingerprint),json.dumps(result)))
+            insert_receipt(db, key, digest(fingerprint), result)
             snapshot=self.snapshot(db);snapshot['provider_job']=result
             return provider_view(snapshot) if response=='provider' else snapshot

@@ -1,5 +1,5 @@
 """Close only proven pre-start failures after continuous paired P2S idle reports."""
-import json
+from .job_settlements import save_settlement
 import time
 from dataclasses import dataclass
 
@@ -80,7 +80,7 @@ class UploadReview:
             return False
         with store.connection() as db:
             db.execute('BEGIN IMMEDIATE')
-            job = db.execute('SELECT * FROM jobs WHERE uuid=?', (self.job,)).fetchone()
+            job = db.execute('SELECT * FROM job_state WHERE uuid=?', (self.job,)).fetchone()
             if not job or job['state'] != 'needs_review' or not can_discard_provider(db, job):
                 return True
             intent = db.execute('SELECT * FROM provider_dispatch WHERE job_uuid=?', (self.job,)).fetchone()
@@ -89,16 +89,15 @@ class UploadReview:
             observer = db.execute("SELECT * FROM observations WHERE provider='duck-poop'").fetchone()
             if not observer or observer['job_uuid'] or observer['state'] not in ('idle', 'finish', 'failed'):
                 return True
-            if db.execute("""SELECT 1 FROM bridge, json_each(bridge.data,'$.tables.job_identifiers') i
-                             WHERE bridge.id='native' AND json_extract(i.value,'$.job_id')=?""", (self.job,)).fetchone():
+            if db.execute("""SELECT 1 FROM native_job_identifiers WHERE job_id=?""", (self.job,)).fetchone():
                 return True
             if idle_marker(read_raw(), self.printer, time.time()) != self.marker:
                 return True
             at = stamp()
             settlement = dict(outcome='failed', quality='estimated', consumption={},
                               confirmation='pre_start_failure_idle', error_code=self.code)
-            db.execute("UPDATE jobs SET state='discarded',settlement=?,updated_at=? WHERE uuid=?",
-                       (json.dumps(settlement, sort_keys=True), at, self.job))
+            db.execute("UPDATE jobs SET state='discarded',updated_at=? WHERE uuid=?", (at, self.job))
+            save_settlement(db, self.job, settlement)
             db.execute("UPDATE provider_dispatch SET status='rejected',updated_at=? WHERE job_uuid=?",
                        (at, self.job))
             if getattr(store, 'preheat', None):
@@ -106,3 +105,4 @@ class UploadReview:
             store.event(db, 'provider_upload_not_started', dict(uuid=self.job, code=self.code,
                         idle_seconds=now-self.failed, phase='before_start'))
         return True
+

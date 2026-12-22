@@ -4,8 +4,12 @@ import re
 import uuid
 from datetime import datetime, timezone
 
+from .receipt_storage import insert_receipt, read_receipt
+from .receipts import matches
+from .roll_metadata import save_roll
 from .access import validate_roll_guard
 from .rainbow import validate_preview
+from .material_journal import book_balance, reserved, target
 
 
 def stamp(): return datetime.now(timezone.utc).isoformat()
@@ -14,9 +18,8 @@ def stamp(): return datetime.now(timezone.utc).isoformat()
 class Lifecycle:
     def _assert_unreserved(self, db, ident):
         from .store import Conflict
-        for j in db.execute('SELECT allocations FROM jobs WHERE settlement IS NULL'):
-            if any(a['spool_uuid']==ident for a in json.loads(j['allocations'])):
-                raise Conflict('Roll has an unsettled print job')
+        if reserved(db, ident):
+            raise Conflict('Roll has an unsettled print job')
 
     def lifecycle(self, action, request):
         from .store import Conflict, weight
@@ -35,21 +38,24 @@ class Lifecycle:
             key=request.get('request_key')
             fingerprint=json.dumps(dict(action=action,data=request),sort_keys=True)
             if key:
-                prior=db.execute('SELECT * FROM receipts WHERE request_key=?',(key,)).fetchone()
+                prior=read_receipt(db, key)
                 if prior:
-                    if prior['payload']!=fingerprint: raise Conflict('Request key reused with different data')
-                    return json.loads(prior['result'])
-            if 'revision' in request and request['revision']!=self._revision(db): raise Conflict('HA changed; reload before saving')
+                    if not matches(prior['payload'], fingerprint): raise Conflict('Request key reused with different data')
+                    return prior['result']
+            has_stock_revision = action == 'weigh' and 'stock_revision' in request
+            has_expected_fields = action == 'edit' and 'expected' in request and not has_preview
+            if not (has_stock_revision or has_expected_fields) and 'revision' in request and request['revision']!=self._revision(db):
+                raise Conflict('HA changed; reload before saving')
             if action == 'rainbow_preview':
-                row = db.execute('SELECT data FROM spools WHERE uuid=?', (ident,)).fetchone()
+                row = db.execute('SELECT data FROM spool_state WHERE uuid=?', (ident,)).fetchone()
                 if row is None:
                     raise ValueError('Unknown roll UUID')
                 metadata = json.loads(row['data'])
                 metadata['rainbow_preview'] = preview
-                db.execute('UPDATE spools SET data=? WHERE uuid=?', (json.dumps(metadata), ident))
+                save_roll(db, ident, metadata)
                 self.event(db, action, dict(spool_uuid=ident, rainbow_preview=preview))
                 result = dict(uuid=ident, revision=self._revision(db), rainbow_preview=preview)
-                db.execute('INSERT INTO receipts VALUES (?,?,?)', (key, fingerprint, json.dumps(result)))
+                insert_receipt(db, key, fingerprint, result)
                 return result
             if action=='create':
                 ident=str(uuid.uuid4())  # Client never supplies a manually entered UUID.
@@ -72,19 +78,33 @@ class Lifecycle:
                     raise ValueError('Invalid diameter or density')
                 data.update(uuid=ident,demo=self.settings.get('mode') not in ('pilot','release'),bambu_material='Bambu '+data['material_type'] if data['material_type'] in ('PLA','PETG') else None,
                     status='active' if amount else 'empty',weight_quality='estimated',preset_revision='installed-local',created_at=stamp())
-                db.execute('INSERT INTO spools VALUES (?,?,?)',(ident,json.dumps(data),amount))
+                save_roll(db, ident, data, amount=amount)
+                target(db, ident, amount, 'opening', 'estimated')
             else:
-                ident=request['spool_uuid']; row=db.execute('SELECT * FROM spools WHERE uuid=?',(ident,)).fetchone()
+                ident=request['spool_uuid']; row=db.execute('SELECT * FROM spool_state WHERE uuid=?',(ident,)).fetchone()
                 if not row: raise ValueError('Unknown roll UUID')
-                self._assert_unreserved(db,ident)
+                if action == 'archive' or action == 'edit' and (
+                        set(request) & {'material_type', 'material_preset', 'color', 'diameter_mm', 'density_g_cm3', 'rainbow_preview'}):
+                    self._assert_unreserved(db,ident)
                 data=json.loads(row['data']); amount=row['remaining_mg']
+                if has_expected_fields:
+                    expected = request['expected']
+                    fields = set(request) - {'spool_uuid', 'revision', 'request_key', 'expected'}
+                    if not isinstance(expected, dict) or expected.keys() != fields:
+                        raise ValueError('Provide the previous value for each edited field')
+                    if any(data.get(field) != previous for field, previous in expected.items()):
+                        raise Conflict('Selected roll fields changed; compare the latest values')
                 if action=='archive': data['status']='archived'
                 elif action=='restore': data['status']='active' if amount else 'empty'
                 elif action=='weigh':
+                    _, current = book_balance(db, ident)
+                    if has_stock_revision and (type(request['stock_revision']) is not int or request['stock_revision'] != current):
+                        raise Conflict('Roll stock changed after weighing; compare the latest amount')
                     amount=weight(request['remaining_mg'])
                     if amount>data.get('nominal_mg',1000000): raise ValueError('Measured fill exceeds nominal capacity')
                     if data.get('status')=='archived': raise Conflict('Restore archived roll before weighing')
                     data.update(status='active' if amount else 'empty',weight_quality='measured')
+                    target(db, ident, amount, 'inventory', 'measured', key='inventory:' + key if key else None)
                 elif action=='edit':
                     if has_preview:
                         data['rainbow_preview'] = preview
@@ -112,14 +132,13 @@ class Lifecycle:
                         data['bambu_material']='Bambu '+value if value in ('PLA','PETG') else None
                     data['profile_unresolved']=not bool(data.get('material_preset'))
                 else: raise ValueError('Unknown lifecycle action')
-                db.execute('UPDATE spools SET data=?,remaining_mg=? WHERE uuid=?',(json.dumps(data),amount,ident))
-                if data.get('status') in ('archived','empty'):
+                save_roll(db, ident, data)
+                if action == 'archive':
                     db.execute('UPDATE slots SET spool_uuid=NULL,revision=revision+1 WHERE spool_uuid=?',(ident,))
-                else: db.execute('UPDATE slots SET revision=revision+1 WHERE spool_uuid=?',(ident,))
             event=dict(spool_uuid=ident,remaining_mg=amount)
             if action in ('create','weigh'):
                 event.update(delta_mg=amount-(row['remaining_mg'] if action=='weigh' else 0),quality='measured' if action=='weigh' else 'estimated')
             self.event(db,action,event)
             result=dict(uuid=ident,qr_payload='quackslicer://spool/'+ident,status=data['status'])
-            if key: db.execute('INSERT INTO receipts VALUES (?,?,?)',(key,fingerprint,json.dumps(result)))
+            if key: insert_receipt(db, key, fingerprint, result)
             return result

@@ -1,6 +1,9 @@
 """Authenticated HA adapter for phone enrollment and short-lived NFC scans."""
 import asyncio
+import sqlite3
 from uuid import UUID
+from .access import manage_inventory
+from .account_storage import imported, load_nfc, save_nfc
 from .nfc import NfcBroker, AccountNfcBroker
 
 MODULE_URL = '/quack-materials/nfc.js?v=20261007.3'
@@ -12,9 +15,36 @@ async def async_setup_nfc(hass, inventory, optional_nfc_scan=None):
     from homeassistant.helpers.storage import Store
     from homeassistant.helpers import device_registry as dr
 
-    storage = Store(hass, 1, 'quack_material_nfc_bindings')
-    preferences = Store(hass, 1, 'quack_material_nfc_preferences')
-    broker = AccountNfcBroker(bindings=await storage.async_load(), preferences=await preferences.async_load())
+    def existing():
+        with inventory.connection() as db:
+            return load_nfc(db) if imported(db, 'nfc') else None
+
+    def persist(bindings, preferences, *, importing=False):
+        try:
+            with inventory.connection() as db:
+                db.execute('BEGIN IMMEDIATE')
+                if not importing or not imported(db, 'nfc'):
+                    save_nfc(db, bindings=bindings, preferences=preferences)
+                return load_nfc(db)
+        except sqlite3.Error as error:
+            raise OSError('Could not persist Companion-device settings') from error
+
+    async def save(*, bindings=None, preferences=None):
+        await hass.async_add_executor_job(persist, bindings, preferences)
+
+    persisted = await hass.async_add_executor_job(existing)
+    if persisted is None:
+        legacy_bindings = await Store(hass, 1, 'quack_material_nfc_bindings').async_load()
+        legacy_preferences = await Store(hass, 1, 'quack_material_nfc_preferences').async_load()
+        initial = AccountNfcBroker(bindings=legacy_bindings, preferences=legacy_preferences)
+        bindings, preferences = initial.dump_bindings(), initial.dump_preferences()
+        if (legacy_bindings is not None and legacy_bindings != bindings
+                or legacy_preferences is not None and (not isinstance(legacy_preferences, dict)
+                    or any(key not in preferences or preferences[key] != value for key,value in legacy_preferences.items()))):
+            raise ValueError('Unmapped legacy NFC bindings or preferences')
+        from functools import partial
+        persisted = await hass.async_add_executor_job(partial(persist, bindings, preferences, importing=True))
+    broker = AccountNfcBroker(bindings=persisted[0], preferences=persisted[1])
     lock = asyncio.Lock()
     hass.data['quack_material_demo_nfc'] = broker
 
@@ -43,7 +73,7 @@ async def async_setup_nfc(hass, inventory, optional_nfc_scan=None):
 
         async def post(self, request, action):
             user = request.get('hass_user')
-            if not user or not user.is_admin:
+            if not manage_inventory(user, getattr(inventory, 'settings', {})):
                 return self.json({'error': 'Inventory administrator access required'}, status_code=403)
             if action not in ('devices', 'bind', 'unbind', 'poll', 'ack', 'route_poll',
                               'route_select', 'route_ack', 'route_status', 'preferences', 'labels', 'label_mark'):
@@ -67,7 +97,7 @@ async def async_setup_nfc(hass, inventory, optional_nfc_scan=None):
                             candidate = AccountNfcBroker(preferences=broker.dump_preferences())
                             candidate.mark_label(roll, data.get('kind'), data.get('confirmed'),
                                                  data.get('source', 'user_confirmation'))
-                            await preferences.async_save(candidate.dump_preferences())
+                            await save(preferences=candidate.dump_preferences())
                             broker.labels = candidate.labels
                         return self.json({'labels': broker.dump_preferences()['labels']})
                     if action == 'preferences':
@@ -78,7 +108,7 @@ async def async_setup_nfc(hass, inventory, optional_nfc_scan=None):
                             raise ValueError('Choose your registered Companion device')
                         candidate = AccountNfcBroker(preferences=broker.dump_preferences())
                         candidate.set_default(user.id, device)
-                        await preferences.async_save(candidate.dump_preferences())
+                        await save(preferences=candidate.dump_preferences())
                         broker.defaults = candidate.defaults
                         return self.json(broker.route_poll(user.id, key, list(devices.values())))
                     if action == 'route_select':
@@ -98,9 +128,8 @@ async def async_setup_nfc(hass, inventory, optional_nfc_scan=None):
                         candidate.select_route(user.id, key, ident, device, list(devices.values()))
                         if data.get('remember') is True:
                             candidate.set_default(user.id, device)
-                        await storage.async_save(candidate.dump_bindings())
-                        if data.get('remember') is True:
-                            await preferences.async_save(candidate.dump_preferences())
+                        await save(bindings=candidate.dump_bindings(),
+                                   preferences=candidate.dump_preferences() if data.get('remember') is True else None)
                         broker.bindings = candidate.bindings
                         broker.defaults = candidate.defaults
                         broker.requests[ident] = candidate.requests[ident]
@@ -115,7 +144,7 @@ async def async_setup_nfc(hass, inventory, optional_nfc_scan=None):
                     current = broker.poll(user.id, key)
                     if current['paired'] and current['device_id'] not in devices:
                         broker.unbind(user.id, key)
-                        await storage.async_save(broker.dump_bindings())
+                        await save(bindings=broker.dump_bindings())
                         current = {'paired': False, 'scan': None}
                     if action == 'devices':
                         return self.json({'devices': list(devices.values()),
@@ -130,13 +159,13 @@ async def async_setup_nfc(hass, inventory, optional_nfc_scan=None):
                             return self.json({'error': 'Choose your registered Companion device'}, status_code=403)
                         candidate = NfcBroker(bindings=broker.dump_bindings())
                         candidate.bind(user.id, key, device_id)
-                        await storage.async_save(candidate.dump_bindings())
+                        await save(bindings=candidate.dump_bindings())
                         broker.bind(user.id, key, device_id)
                         return self.json({'paired': True, 'device_id': device_id, 'scan': None})
                     if action == 'unbind':
                         candidate = NfcBroker(bindings=broker.dump_bindings())
                         candidate.unbind(user.id, key)
-                        await storage.async_save(candidate.dump_bindings())
+                        await save(bindings=candidate.dump_bindings())
                         broker.unbind(user.id, key)
                         return self.json({'paired': False, 'scan': None})
                     if action == 'ack':

@@ -63,13 +63,14 @@ class FilamentCheckTests(unittest.TestCase):
                           settings={'provider_printer_id': 'paired-device'})
             store.snapshot()
             with store.connection() as db:
-                db.execute('INSERT INTO spools VALUES (?,?,?)', (self.roll['uuid'], json.dumps(self.roll), 1000))
+                from custom_components.quack_materials.roll_metadata import save_roll
+                from custom_components.quack_materials.dispatch_storage import insert_dispatch
+                save_roll(db, self.roll['uuid'], self.roll, amount=1000)
                 db.execute('UPDATE slots SET spool_uuid=? WHERE id=?', (self.roll['uuid'], 'A1'))
-                db.execute('INSERT INTO jobs (uuid,name,state,allocations,settlement,created_at,updated_at,request_key) VALUES (?,?,?,?,?,?,?,?)',
-                           (self.job, 'Print', 'printing', '[]', None, '2026-12-03', '2026-12-03', uuid4().hex))
+                db.execute('INSERT INTO jobs (uuid,name,state,created_at,updated_at,request_key) VALUES (?,?,?,?,?,?)',
+                           (self.job, 'Print', 'printing', '2026-12-03', '2026-12-03', uuid4().hex))
                 bindings = [{'slot':'EXT', 'spool_uuid':self.roll['uuid'], 'manual_external':True}]
-                db.execute('INSERT INTO provider_dispatch VALUES (?,?,?,?,?,?)',
-                           (self.job, 'paired-device', 'observing', 'Print', json.dumps(bindings), '2026-12-03'))
+                insert_dispatch(db, self.job, 'paired-device', 'observing', 'Print', bindings, '2026-12-03')
             self.assertEqual(test_roll(store, 'A1')['uuid'], self.roll['uuid'])
             self.assertIsNone(test_roll(store, 'A2'))
             self.assertEqual(live_roll(store, self.job, self.roll['uuid'])['uuid'], self.roll['uuid'])

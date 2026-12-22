@@ -65,7 +65,108 @@ function newRequestId() {
   return `${hex.slice(0,8)}-${hex.slice(8,12)}-${hex.slice(12,16)}-${hex.slice(16,20)}-${hex.slice(20)}`;
 }
 
-var WORKSPACE_CSS=":host{display:block;color:var(--primary-text-color,#e6edf3);font:15px var(--primary-font-family,system-ui);--workspace-border:var(--divider-color,#34404c);--workspace-panel:var(--ha-card-background,var(--card-background-color,#1d242d));--workspace-accent:var(--primary-color,#70d6f2)}\n*{box-sizing:border-box}article{padding:24px;background:var(--primary-background-color,#11161d);max-width:1600px;margin:auto}h1{font-size:28px;margin:3px 0 0}h2{font-size:22px}h3{font-size:18px;margin:0 0 12px}.workspace-header,.header-actions,.toolbar,.pagination,.roll-actions,.detail-actions{display:flex;align-items:center;gap:8px}.workspace-header,.pagination{justify-content:space-between}.header-actions{flex-wrap:wrap}button,a.roll-action,summary{cursor:pointer;color:inherit}button,a.roll-action{background:var(--workspace-panel);border:1px solid var(--workspace-border);border-radius:10px;margin:0;padding:10px;font:inherit}button:hover,a.roll-action:hover{border-color:var(--workspace-accent);color:var(--workspace-accent)}button:disabled{opacity:.4;cursor:default}.roll-action{min-width:44px;min-height:44px;display:inline-flex;align-items:center;justify-content:center;padding:9px;text-decoration:none}.roll-action ha-icon{--mdc-icon-size:22px}.roll-action ha-icon:not(:defined){display:none}.roll-action ha-icon:defined+.icon-fallback{display:none}button:focus-visible,input:focus-visible,select:focus-visible,a:focus-visible,summary:focus-visible{outline:3px solid var(--workspace-accent);outline-offset:2px}.toolbar{margin-top:10px}.search-label{flex:1;max-width:600px}input,select,textarea{width:100%;background:var(--workspace-panel);color:inherit;border:1px solid var(--workspace-border);border-radius:8px;padding:10px;font:inherit;min-height:44px}label{display:block;font-size:12px;color:var(--secondary-text-color,#b0bbc6);margin:8px 0}label>input,label>select,label>textarea{margin-top:5px;font-size:14px}.filters,.scan-tools{border:1px solid var(--workspace-border);border-radius:12px;padding:12px 16px;margin:12px 0;background:var(--workspace-panel)}summary{display:flex;align-items:center;gap:8px;min-height:30px}.filter-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:0 16px}.sorting{display:flex;gap:12px;justify-content:flex-end;flex-wrap:wrap}.sorting label{max-width:220px}.scroll{overflow:auto;border:1px solid var(--workspace-border);border-radius:16px;background:var(--workspace-panel);margin-top:8px}table{width:100%;border-collapse:collapse}td,th{text-align:left;padding:14px 16px;border-bottom:1px solid var(--workspace-border);vertical-align:middle}th{font-size:12px;color:var(--secondary-text-color,#b0bbc6)}th .sort-head{padding:0;min-height:36px;border:0;background:transparent;text-align:left;font-size:inherit}.workspace-table tr:last-child td{border-bottom:0}.workspace-table td{max-width:340px;overflow-wrap:anywhere}small,.muted,.note{color:var(--secondary-text-color,#b0bbc6)}small{display:block;font-size:12px;line-height:1.5;margin:5px 0;overflow-wrap:anywhere}.swatch{display:inline-block;width:16px;height:16px;border:1px solid var(--workspace-border);border-radius:50%;margin-right:8px;vertical-align:middle}.badge{display:inline-block;border:1px solid var(--workspace-border);border-radius:20px;padding:5px 9px;font-size:12px}.status{color:var(--warning-color,#ffcf6c);font-size:13px}.status:empty{display:none}.warn{color:var(--warning-color,#ffcf6c)}.pagination{font-size:13px;color:var(--secondary-text-color,#b0bbc6);margin:14px 0}.pagination>div{display:flex;gap:6px}.slot-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:14px;margin:20px 0}.slot-card{background:var(--workspace-panel);border:1px solid var(--workspace-border);border-radius:18px;padding:20px}.slot-card>button{margin-right:6px}.tools{position:relative}.tools>summary{border:1px solid var(--workspace-border);border-radius:10px;padding:9px;min-height:44px;list-style:none;background:var(--workspace-panel)}.tools>div{position:absolute;right:0;top:48px;z-index:2;padding:10px;display:flex;gap:8px;border:1px solid var(--workspace-border);border-radius:12px;background:var(--workspace-panel)}.editor{position:fixed;inset:0;z-index:1000;background:#0009;display:grid;place-items:center;padding:16px}.sheet{background:var(--workspace-panel);border:1px solid var(--workspace-border);border-radius:18px;padding:24px;width:100%;max-width:680px;max-height:90vh;overflow:auto}.sheet.wide{max-width:1100px}.sheet img{width:240px;height:240px;background:white}.sheet textarea{min-height:90px}.sheet input[type=checkbox]{width:auto;min-height:0}.sheet>button{margin:12px 8px 0 0}.sheet label{margin:12px 0}.form-error,.sheet-error{color:var(--error-color,#ffb3b3)}.notice{border:1px solid var(--workspace-accent);border-radius:12px;padding:14px;margin:12px 0}code{overflow-wrap:anywhere}.sheet iframe{max-width:100%}.detail-actions{flex-wrap:wrap;margin:16px 0}\n@media(max-width:700px){article{padding:12px}h1{font-size:24px}.workspace-header{align-items:flex-start}.header-actions{gap:5px}.workspace-table table,.workspace-table tbody,.workspace-table tr,.workspace-table td{display:block}.workspace-table thead{display:none}.workspace-table tr{padding:12px 16px;border-bottom:1px solid var(--workspace-border)}.workspace-table tr:last-child{border-bottom:0}.workspace-table td{max-width:none;padding:7px 0;border:0}.workspace-table td:before{content:attr(data-label);display:block;color:var(--secondary-text-color,#b0bbc6);font-size:11px;margin-bottom:3px}.sorting{justify-content:flex-start;gap:8px}.sorting label{flex:1;min-width:90px}.filter-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:0 10px}.toolbar .search-label{min-width:0}.sheet{padding:18px}.slot-grid{grid-template-columns:1fr}.pagination{gap:8px;align-items:flex-start}.header-actions .roll-action,.tools>summary{min-width:44px}.workspace-header small{max-width:160px}.tools>div{max-width:250px}.roll-actions{flex-wrap:wrap}}\n\n.label-status{display:inline-flex;align-items:center;gap:3px;margin-right:10px;font-size:12px}.label-status ha-icon{--mdc-icon-size:16px}.label-status.confirmed{color:var(--success-color,#83db9d)}\n\n.roll-list{display:grid;gap:8px;margin-top:12px}.roll-card{border:1px solid var(--workspace-border);border-radius:14px;background:var(--workspace-panel);overflow:hidden}.roll-summary{display:grid;grid-template-columns:58px minmax(0,1fr) 24px;gap:12px;padding:12px 16px;list-style:none;min-height:100px}.roll-summary::-webkit-details-marker{display:none}.roll-identity{min-width:0;display:grid;gap:5px}.roll-brand{display:flex;align-items:center;justify-content:space-between;gap:8px;color:var(--secondary-text-color,#b0bbc6);font-size:12px;line-height:16px}.roll-material{color:var(--primary-text-color,#e6edf3);font-size:11px;border:1px solid var(--workspace-border);border-radius:6px;padding:1px 6px;flex-shrink:0}.roll-product{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:15px;line-height:20px}.roll-quick{display:flex;align-items:center;gap:12px;font-size:12px;line-height:18px;min-width:0}.roll-remaining{font-weight:650;font-variant-numeric:tabular-nums;white-space:nowrap}.roll-slot{color:var(--workspace-accent);font-weight:650;white-space:nowrap}.roll-quick .label-status{margin:0;white-space:nowrap}.roll-chevron{font-size:24px;color:var(--secondary-text-color,#b0bbc6);transition:transform .12s}.roll-card[open] .roll-chevron{transform:rotate(180deg)}.spool-gauge{position:relative;display:block;width:56px;height:70px;align-self:center}.spool-gauge svg{width:56px;height:56px;display:block}.spool-rim{fill:none;stroke:var(--workspace-border);stroke-width:2}.spool-track{fill:none;stroke:var(--workspace-border);stroke-width:10}.spool-fill{fill:none;stroke-width:10}.spool-hub{fill:var(--workspace-panel);stroke:var(--secondary-text-color,#b0bbc6);stroke-width:2}.spool-percent{position:absolute;bottom:0;left:0;width:100%;text-align:center;color:var(--secondary-text-color,#b0bbc6);font-size:10px;line-height:12px;font-variant-numeric:tabular-nums}.roll-expanded{border-top:1px solid var(--workspace-border);padding:12px 16px}.roll-expanded dl{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px 20px;margin:0}.roll-expanded dt{color:var(--secondary-text-color,#b0bbc6);font-size:11px;margin:0 0 4px}.roll-expanded dd{margin:0;font-size:13px;overflow-wrap:anywhere}.roll-expanded .detail-actions{margin:14px 0 0}.order-status{display:inline-flex;gap:6px;align-items:center;font-size:12px;line-height:20px;white-space:nowrap;margin-right:8px}.order-status ha-icon{--mdc-icon-size:19px}.order-status-draft,.order-status-unknown{color:#a9b5c2}.order-status-active{color:#70d6f2}.order-status-completed{color:#83db9d}.order-status-cancelled{color:#ff9292}.order-status-archived{color:#c5b1f5}.sheet.wide{padding:0;display:flex;flex-direction:column;overflow:hidden;max-height:90dvh}.sheet-header{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-shrink:0;padding:14px 20px;border-bottom:1px solid var(--workspace-border);background:var(--workspace-panel)}.sheet-header h2{font-size:20px;margin:0;overflow-wrap:anywhere;min-width:0}.sheet-header [data-close]{flex-shrink:0;align-self:flex-start}.sheet-body{overflow:auto;min-height:0;overscroll-behavior:contain;padding:16px 24px 24px}.sheet-header+.sheet-body .detail-actions{margin-top:12px}\n@media(max-width:700px){.roll-summary{padding:10px 12px;gap:10px;min-height:98px;grid-template-columns:56px minmax(0,1fr) 18px}.roll-quick{gap:10px}.roll-expanded dl{gap:12px}.sheet-header{padding:12px 14px}.sheet-body{padding:12px 16px 20px}.sorting label{min-width:0;font-size:11px}.sorting select{padding:8px;font-size:12px}.workspace-header small{max-width:none}.roll-brand{overflow:hidden}.roll-list{gap:7px}}\n@media(min-width:1050px){.roll-list{grid-template-columns:repeat(2,minmax(0,1fr));align-items:start}}\n.roll-quick{flex-wrap:wrap;row-gap:3px}.roll-brand{flex-wrap:wrap;row-gap:3px}\n";
+function orderComponentUrl(value, allowBareHost=false) {
+  let link=String(value||'').trim();
+  if(allowBareHost&&/^[^\s:/]+\.[^\s/]+(?:\/|$)/.test(link))link='https://'+link;
+  if(!/^https?:\/\//i.test(link)||/[\s\\\x00-\x1f\x7f]/.test(link))return '';
+  try {
+    const url=new URL(link);
+    return url.hostname&&!url.username&&!url.password?link:'';
+  } catch (_) { return ''; }
+}
+
+function orderSketchPath(stroke) {
+  const points=stroke.map(([x,y])=>[Number(x),Number(y)].join(' '));
+  return `M${points[0]} L${(points.length===1?points:points.slice(1)).join(' L')}`;
+}
+
+const ORDER_INTAKE_CSS=`
+.order-component{margin:8px 0;padding:0 12px 8px;border:1px solid var(--workspace-border);border-radius:8px}
+.order-component-head{display:flex;align-items:end;gap:8px}.order-component-head label{flex:1;min-width:0}
+.order-component-head button{margin-bottom:12px}.order-component details[open] summary{margin-bottom:8px}
+.order-intake-controls{display:flex;flex-wrap:wrap;gap:8px}.order-intake-sketch{margin-top:12px}
+.order-sketch{display:block;width:100%;max-width:620px;aspect-ratio:2;color:#18212b;background:#fff;border:1px solid var(--workspace-border);border-radius:8px;margin:8px 0}
+.order-sketch-input{touch-action:none;user-select:none;cursor:crosshair}.order-intake-notes{white-space:pre-wrap;overflow-wrap:anywhere}
+.order-intake-components{padding-left:22px;overflow-wrap:anywhere}.order-intake-components li{margin:8px 0}
+.order-intake-components strong,.order-intake-components a{display:block}.order-intake-components h4{margin:0 0 4px}
+.order-reminder-row{margin:12px 0;padding:10px 12px;border:1px solid var(--workspace-border);border-radius:8px;min-width:0}
+.order-reminder-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:0 12px}
+.order-reminder-weekdays{display:flex;flex-wrap:wrap;gap:8px;border:0;padding:0;margin:6px 0}
+.order-reminder-weekdays label{display:flex;align-items:center;gap:4px;padding:4px;margin:0;font-size:14px}
+.order-reminder-weekdays[hidden],.order-reminder-grid [hidden]{display:none}
+.order-personal-reminder{border:0;margin:0;padding:0;min-width:0}
+`;
+
+const WORKSPACE_ASYNC_CSS=`
+.workspace-window{overflow:auto;max-height:min(67vh,760px)}
+.workspace-window>.scroll{overflow:visible}.workspace-window thead{position:sticky;top:0;background:var(--workspace-panel);z-index:1}
+.workspace-skeleton{display:block;width:min(180px,80%);height:13px;border-radius:4px;background:var(--workspace-border)}
+.workspace-more{min-height:44px;padding:8px;display:flex;align-items:center;gap:8px}
+
+`;
+
+const CONSUMPTION_BASE_CSS=`
+.filament-properties{margin:12px 0}.filament-properties dl{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px;margin:0}.filament-properties dt{font-size:12px;color:var(--secondary-text-color,#b0bbc6)}.filament-properties dd{margin:4px 0 0;overflow-wrap:anywhere}
+.filament-palette{display:flex;flex-wrap:wrap;gap:4px 10px}.filament-palette .swatch{margin-right:3px}
+.sheet [data-new-trait][hidden],.sheet [data-trait-delete][hidden]{display:none}
+.qcc-filters,.qcc-kpis,.qcc-main,.qcc-secondary{display:grid;gap:12px}
+.qcc-filters{grid-template-columns:repeat(6,minmax(0,1fr));align-items:start;border:1px solid var(--workspace-border);border-radius:11px;padding:3px 12px;margin:12px 0;background:var(--workspace-panel)}
+.qcc-filters input,.qcc-filters select{min-width:0}
+.qcc-filter-menu{position:relative;min-width:0;margin:8px 0;color:var(--secondary-text-color,#b0bbc6);font-size:12px}
+.qcc-filter-menu summary{min-height:44px;margin-top:5px;padding:8px 10px;justify-content:space-between;list-style:none;border:1px solid var(--workspace-border);border-radius:8px;color:var(--primary-text-color,#e6edf3);font-size:14px}
+.qcc-filter-menu summary::-webkit-details-marker{display:none}
+.qcc-filter-menu summary::after{content:'⌄';flex-shrink:0}
+.qcc-filter-menu[open] summary::after{content:'⌃'}
+.qcc-filter-menu [data-choice-caption]{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.qcc-filter-options{margin-top:4px;padding:8px;background:var(--workspace-panel);border:1px solid var(--workspace-border);border-radius:8px;color:var(--primary-text-color,#e6edf3)}
+.qcc-filter-options button{width:100%;padding:7px;min-height:36px;font-size:12px}
+.qcc-filter-options [data-choice-options]{max-height:min(45vh,280px);overflow:auto;overscroll-behavior:contain}
+.qcc-filter-options fieldset{margin:8px 0 0;padding:0;border:0;min-width:0}
+.qcc-filter-options legend{margin:0 0 3px;padding:0;font-weight:650}
+.qcc-filter-options label{display:flex;align-items:center;gap:6px;min-height:34px;margin:0;color:inherit;padding:5px 3px;overflow-wrap:anywhere;cursor:pointer}
+.qcc-filter-options label:hover{background:color-mix(in srgb,var(--workspace-accent) 15%,transparent)}
+.qcc-filter-options input[type=checkbox]{width:17px;height:17px;min-height:0;margin:0;flex-shrink:0;accent-color:var(--workspace-accent)}
+.qcc-filter-options .swatch{flex-shrink:0;width:11px;height:11px;margin:0}
+.qcc-group-toolbar{display:flex;justify-content:flex-end;margin-top:8px}
+.qcc-group-toolbar[hidden]{display:none}
+.qcc-group-rolls{max-height:250px;overflow:auto;overscroll-behavior:contain;border:1px solid var(--workspace-border);border-radius:8px;padding:8px}
+.qcc-group-rolls label{display:flex;align-items:center;gap:8px;margin:0;padding:7px;min-height:34px;overflow-wrap:anywhere}
+.qcc-group-rolls label[hidden],.qcc-group-range[hidden],.qcc-group-range>div[hidden]{display:none}
+.qcc-group-rolls input{flex-shrink:0}
+.qcc-range-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 10px}
+.qcc-kpis{grid-template-columns:repeat(4,minmax(0,1fr));margin:12px 0}
+.qcc-kpis>div,.qcc-panel{background:var(--workspace-panel);border:1px solid var(--workspace-border);border-radius:12px;min-width:0;padding:14px 16px}
+.qcc-kpis small{margin:0 0 3px}.qcc-kpis strong{font-size:clamp(18px,2.1vw,27px);line-height:1.24;font-variant-numeric:tabular-nums}.qcc-kpis>div:first-child strong{color:var(--workspace-accent)}
+.qcc-main{grid-template-columns:minmax(0,2.55fr) minmax(252px,1fr)}
+.qcc-secondary{grid-template-columns:1fr 1fr;margin-top:12px}
+.qcc-empty{display:grid;place-items:center;min-height:120px;color:var(--secondary-text-color,#b0bbc6);text-align:center;padding:8px}
+.qcc-frame-skeleton{min-height:170px;margin-top:12px;border-bottom:1px solid var(--workspace-border);display:flex;align-items:end;justify-content:space-around;gap:8px;padding:0 10px}
+.qcc-placeholder{background:var(--workspace-border);border-radius:5px;display:block;min-height:11px;animation:qcc-pulse 1.6s ease-in-out infinite alternate}
+.qcc-kpis .qcc-placeholder{width:56%;height:28px;margin-top:6px}
+.qcc-frame-skeleton .qcc-placeholder{width:12%;height:var(--h);border-radius:5px 5px 0 0}
+.qcc-controls-skeleton{height:36px;margin:12px 0;width:95%}
+.qcc-drill-skeleton .qcc-placeholder{height:13px;width:78%;margin:16px 0}
+.qcc-secondary .qcc-frame-skeleton{min-height:110px}
+@keyframes qcc-pulse{to{opacity:.5}}
+@media(prefers-reduced-motion:reduce){.qcc-placeholder{animation:none}}
+@media(max-width:1000px){.qcc-main{grid-template-columns:1fr}.qcc-filters{grid-template-columns:repeat(3,minmax(0,1fr));align-items:start}.qcc-filter-options{position:static;margin-top:4px;box-shadow:none}}
+@media(max-width:620px){.qcc-filters,.qcc-kpis{grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}.qcc-kpis>div,.qcc-panel{padding:10px 11px}.qcc-secondary{grid-template-columns:1fr}}
+`;
+const FILAMENT_FILTERS=[['color_type','Farbtyp'],['finish','Oberfläche'],['effect','Optik / Effekt'],['filler','Füllstoff']];
+const CONSUMPTION_SKELETON = `<div role="status" aria-label="Verbrauch wird geladen">
+<section class="qcc-kpis">${['Gebuchtes Material','Drucke','Kundenaufträge','Median je Kundenauftrag'].map(label=>`<div><small>${label}</small><span class="qcc-placeholder" aria-hidden="true"></span></div>`).join('')}</section>
+<div class="qcc-main"><section class="qcc-panel"><h3>Verbrauch nach Filament</h3><span class="qcc-placeholder qcc-controls-skeleton" aria-hidden="true"></span>
+<div class="qcc-frame-skeleton" aria-hidden="true">${[63,77,46,54,30,39].map(height=>`<span class="qcc-placeholder" style="--h:${height*1.7}px"></span>`).join('')}</div></section>
+<section class="qcc-panel qcc-drill-skeleton"><h3>Drucke &amp; Kundenaufträge</h3>${'<span class="qcc-placeholder" aria-hidden="true"></span>'.repeat(5)}</section></div>
+<div class="qcc-secondary">${['Verbrauch im Zeitverlauf','Typischer Verbrauch'].map(heading=>`<section class="qcc-panel"><h3>${heading}</h3><div class="qcc-frame-skeleton" aria-hidden="true">${[53,70,44,59].map(height=>`<span class="qcc-placeholder" style="--h:${height}px"></span>`).join('')}</div></section>`).join('')}</div></div>`;
+
+const ORDER_STATUSES=['draft','active','completed','cancelled'];
+const WORKSPACE_COLUMNS={orders:[['Auftrag','name'],['Kunde','customer'],['Status','status'],['Angebot','quote'],['Berechnet (netto)','net'],['Aktionen','']],
+  customers:[['Kunde','name'],['Kontakt',''],['Offene Aufträge',''],['Aktionen','']],
+  prints:[['Druck','name'],['Zeit','date'],['Status','status'],['Verbrauch','available'],['Auftrag / Kunde','customer'],['Aktionen','']],
+  history:[['Zeit','date'],['Rolle','name'],['Änderung','amount'],['Grund / Druck','']]};
+
+var WORKSPACE_CSS=":host{display:block;color:var(--primary-text-color,#e6edf3);font:15px var(--primary-font-family,system-ui);--workspace-border:var(--divider-color,#34404c);--workspace-panel:var(--ha-card-background,var(--card-background-color,#1d242d));--workspace-accent:var(--primary-color,#70d6f2)}\n*{box-sizing:border-box}article{padding:clamp(10px,2vw,24px);background:var(--primary-background-color,#11161d);max-width:1600px;margin:auto}h1{font-size:28px;margin:3px 0 0}h2{font-size:22px}h3{font-size:18px;margin:0 0 12px}.workspace-header,.header-actions,.toolbar,.pagination,.roll-actions,.detail-actions{display:flex;align-items:center;gap:8px}.workspace-header,.pagination{justify-content:space-between}.header-actions{flex-wrap:wrap}button,a.roll-action,summary{cursor:pointer;color:inherit}button,a.roll-action{background:var(--workspace-panel);border:1px solid var(--workspace-border);border-radius:10px;margin:0;padding:10px;font:inherit}button:hover,a.roll-action:hover{border-color:var(--workspace-accent);color:var(--workspace-accent)}button:disabled{opacity:.4;cursor:default}.roll-action{min-width:44px;min-height:44px;display:inline-flex;align-items:center;justify-content:center;padding:9px;text-decoration:none}.roll-action ha-icon{--mdc-icon-size:22px}.roll-action ha-icon:not(:defined){display:none}.roll-action ha-icon:defined+.icon-fallback{display:none}button:focus-visible,input:focus-visible,select:focus-visible,a:focus-visible,summary:focus-visible{outline:3px solid var(--workspace-accent);outline-offset:2px}.toolbar{margin-top:10px}.search-label{flex:1;max-width:600px}input,select,textarea{width:100%;background:var(--workspace-panel);color:inherit;border:1px solid var(--workspace-border);border-radius:8px;padding:10px;font:inherit;min-height:44px}label{display:block;font-size:12px;color:var(--secondary-text-color,#b0bbc6);margin:8px 0}label>input,label>select,label>textarea{margin-top:5px;font-size:14px}.filters,.scan-tools{border:1px solid var(--workspace-border);border-radius:12px;padding:12px 16px;margin:12px 0;background:var(--workspace-panel)}summary{display:flex;align-items:center;gap:8px;min-height:30px}.filter-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:0 16px}.sorting{display:flex;gap:12px;justify-content:flex-end;flex-wrap:wrap}.sorting label{max-width:220px}.scroll{overflow:auto;border:1px solid var(--workspace-border);border-radius:16px;background:var(--workspace-panel);margin-top:8px}table{width:100%;border-collapse:collapse}td,th{text-align:left;padding:14px 16px;border-bottom:1px solid var(--workspace-border);vertical-align:middle}th{font-size:12px;color:var(--secondary-text-color,#b0bbc6)}th .sort-head{padding:0;min-height:36px;border:0;background:transparent;text-align:left;font-size:inherit}.workspace-table tr:last-child td{border-bottom:0}.workspace-table td{max-width:340px;overflow-wrap:anywhere}small,.muted,.note{color:var(--secondary-text-color,#b0bbc6)}small{display:block;font-size:12px;line-height:1.5;margin:5px 0;overflow-wrap:anywhere}.swatch{display:inline-block;width:16px;height:16px;border:1px solid var(--workspace-border);border-radius:50%;margin-right:8px;vertical-align:middle}.badge{display:inline-block;border:1px solid var(--workspace-border);border-radius:20px;padding:5px 9px;font-size:12px}.status{color:var(--warning-color,#ffcf6c);font-size:13px}.status:empty{display:none}.warn{color:var(--warning-color,#ffcf6c)}.pagination{font-size:13px;color:var(--secondary-text-color,#b0bbc6);margin:14px 0}.pagination>div{display:flex;gap:6px}.slot-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:14px;margin:20px 0}.slot-card{background:var(--workspace-panel);border:1px solid var(--workspace-border);border-radius:18px;padding:20px}.slot-card>button{margin-right:6px}.tools{position:relative}.tools>summary{border:1px solid var(--workspace-border);border-radius:10px;padding:9px;min-height:44px;list-style:none;background:var(--workspace-panel)}.tools>div{position:absolute;right:0;top:48px;z-index:2;padding:10px;display:flex;gap:8px;border:1px solid var(--workspace-border);border-radius:12px;background:var(--workspace-panel)}.editor{position:fixed;inset:0;z-index:1000;background:#0009;display:grid;place-items:center;padding:16px}.sheet{background:var(--workspace-panel);border:1px solid var(--workspace-border);border-radius:18px;padding:24px;width:100%;max-width:680px;max-height:90vh;overflow:auto}.sheet.wide{max-width:1100px}.sheet img{width:240px;height:240px;background:white}.sheet textarea{min-height:90px}.sheet input[type=checkbox]{width:auto;min-height:0}.sheet>button{margin:12px 8px 0 0}.sheet label{margin:12px 0}.form-error,.sheet-error{color:var(--error-color,#ffb3b3)}.notice{border:1px solid var(--workspace-accent);border-radius:12px;padding:14px;margin:12px 0}code{overflow-wrap:anywhere}.sheet iframe{max-width:100%}.detail-actions{flex-wrap:wrap;margin:16px 0}\n@media(max-width:700px){article{padding:12px}h1{font-size:24px}.workspace-header{align-items:flex-start}.header-actions{gap:5px}.workspace-table table,.workspace-table tbody,.workspace-table tr,.workspace-table td{display:block}.workspace-table thead{display:none}.workspace-table tr{padding:12px 16px;border-bottom:1px solid var(--workspace-border)}.workspace-table tr:last-child{border-bottom:0}.workspace-table td{max-width:none;padding:7px 0;border:0}.workspace-table td:before{content:attr(data-label);display:block;color:var(--secondary-text-color,#b0bbc6);font-size:11px;margin-bottom:3px}.sorting{justify-content:flex-start;gap:8px}.sorting label{flex:1;min-width:90px}.filter-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:0 10px}.toolbar .search-label{min-width:0}.sheet{padding:18px}.slot-grid{grid-template-columns:1fr}.pagination{gap:8px;align-items:flex-start}.header-actions .roll-action,.tools>summary{min-width:44px}.workspace-header small{max-width:160px}.tools>div{max-width:250px}.roll-actions{flex-wrap:wrap}}\n\n.label-status{display:inline-flex;align-items:center;gap:3px;margin-right:10px;font-size:12px}.label-status ha-icon{--mdc-icon-size:16px}.label-status.confirmed{color:var(--success-color,#83db9d)}\n\n.roll-list{display:grid;gap:8px;margin-top:12px}.roll-card{border:1px solid var(--workspace-border);border-radius:14px;background:var(--workspace-panel);overflow:hidden}.roll-summary{display:grid;grid-template-columns:58px minmax(0,1fr) 24px;gap:12px;padding:12px 16px;list-style:none;min-height:100px}.roll-summary::-webkit-details-marker{display:none}.roll-identity{min-width:0;display:grid;gap:5px}.roll-brand{display:flex;align-items:center;justify-content:space-between;gap:8px;color:var(--secondary-text-color,#b0bbc6);font-size:12px;line-height:16px}.roll-material{color:var(--primary-text-color,#e6edf3);font-size:11px;border:1px solid var(--workspace-border);border-radius:6px;padding:1px 6px;flex-shrink:0}.roll-product{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:15px;line-height:20px}.roll-quick{display:flex;align-items:center;gap:12px;font-size:12px;line-height:18px;min-width:0}.roll-remaining{font-weight:650;font-variant-numeric:tabular-nums;white-space:nowrap}.roll-slot{color:var(--workspace-accent);font-weight:650;white-space:nowrap}.roll-quick .label-status{margin:0;white-space:nowrap}.roll-chevron{font-size:24px;color:var(--secondary-text-color,#b0bbc6);transition:transform .12s}.roll-card[open] .roll-chevron{transform:rotate(180deg)}.spool-gauge{position:relative;display:block;width:56px;height:70px;align-self:center}.spool-gauge svg{width:56px;height:56px;display:block}.spool-rim{fill:none;stroke:var(--workspace-border);stroke-width:2}.spool-track{fill:none;stroke:var(--workspace-border);stroke-width:10}.spool-fill{fill:none;stroke-width:10}.spool-hub{fill:var(--workspace-panel);stroke:var(--secondary-text-color,#b0bbc6);stroke-width:2}.spool-percent{position:absolute;bottom:0;left:0;width:100%;text-align:center;color:var(--secondary-text-color,#b0bbc6);font-size:10px;line-height:12px;font-variant-numeric:tabular-nums}.roll-expanded{border-top:1px solid var(--workspace-border);padding:12px 16px}.roll-expanded dl{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px 20px;margin:0}.roll-expanded dt{color:var(--secondary-text-color,#b0bbc6);font-size:11px;margin:0 0 4px}.roll-expanded dd{margin:0;font-size:13px;overflow-wrap:anywhere}.roll-expanded .detail-actions{margin:14px 0 0}.order-status{display:inline-flex;gap:6px;align-items:center;font-size:12px;line-height:20px;white-space:nowrap;margin-right:8px}.order-status ha-icon{--mdc-icon-size:19px}.order-status-draft,.order-status-unknown{color:var(--secondary-text-color,#a9b5c2)}.order-status-active{color:var(--workspace-accent)}.order-status-completed{color:var(--success-color,#83db9d)}.order-status-cancelled{color:var(--error-color,#ff9292)}.order-status-archived{color:var(--secondary-text-color,#a9b5c2)}.sheet.wide{padding:0;display:flex;flex-direction:column;overflow:hidden;max-height:90dvh}.sheet-header{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-shrink:0;padding:14px 20px;border-bottom:1px solid var(--workspace-border);background:var(--workspace-panel)}.sheet-header h2{font-size:20px;margin:0;overflow-wrap:anywhere;min-width:0}.sheet-header [data-close]{flex-shrink:0;align-self:flex-start}.sheet-body{overflow:auto;min-height:0;overscroll-behavior:contain;padding:16px 24px 24px}.sheet-header+.sheet-body .detail-actions{margin-top:12px}\n@media(max-width:700px){.roll-summary{padding:10px 12px;gap:10px;min-height:98px;grid-template-columns:56px minmax(0,1fr) 18px}.roll-quick{gap:10px}.roll-expanded dl{gap:12px}.sheet-header{padding:12px 14px}.sheet-body{padding:12px 16px 20px}.sorting label{min-width:0;font-size:11px}.sorting select{padding:8px;font-size:12px}.workspace-header small{max-width:none}.roll-brand{overflow:hidden}.roll-list{gap:7px}}\n@media(min-width:1050px){.roll-list{grid-template-columns:repeat(2,minmax(0,1fr));align-items:start}}\n.roll-quick{flex-wrap:wrap;row-gap:3px}.roll-brand{flex-wrap:wrap;row-gap:3px}\n";
 
 class QuackInventoryCard extends HTMLElement {
   constructor() { super(); this.attachShadow({mode:'open'}); this.view='rolls'; this.query=''; this.message=''; }
@@ -82,6 +183,7 @@ class QuackInventoryCard extends HTMLElement {
   }
   getCardSize() { return 10; }
   connectedCallback() {
+    this.render();
     this.routeIntent = () => { void this.processQrIntent(); };
     window.addEventListener('location-changed', this.routeIntent);
     window.addEventListener('popstate', this.routeIntent);
@@ -89,6 +191,7 @@ class QuackInventoryCard extends HTMLElement {
     this.timer=setInterval(()=>{if (!this.editing && !this.busy) this.refresh();},10000);
   }
   disconnectedCallback() {
+    this.listObserver?.disconnect();
     this.colorPicker?.close();
     this.hideFilamentCheck();
     clearInterval(this.timer);
@@ -103,25 +206,426 @@ class QuackInventoryCard extends HTMLElement {
   }
   error(e) { return e?.body?.message || e?.body?.error || e?.message || 'Anfrage fehlgeschlagen'; }
   async refresh() {
-    if (this.loading) return; this.loading=true;
+    const view=this.view;
+    if(this.loadingView===view)return;
+    this.loadingView=view;
+    this.loading=true;
     try {
-      this.data=await this.api('inventory');
-      if (window.QuackNfc?.request && this._hass?.user?.is_admin) {
-        try {this.labelStatus=(await window.QuackNfc.request('labels')).labels;this.labelStatusError='';}
-        catch (_) {this.labelStatusError='Etikettenstatus derzeit nicht erreichbar';}
+      if(view==='consumption')return await this.loadConsumption();
+      let data;
+      try {data=await this.api('workspace/data?view='+encodeURIComponent(view));}
+      catch(error){
+        if(this.httpStatus(error)!==404)throw error;
+        data=await this.api('inventory');
       }
+      if(this.view!==view)return;
+      this.data=data;
       this.online=true;
-      if (['orders','costs'].includes(this.view)) {
-        this.accounting=null;
-        const accounting=await this.api('accounting');
-        if (accounting.revision!==this.data.revision) throw Error('Bestand hat sich beim Lesen der Kosten geändert. Aktuelle Summen neu laden.');
-        this.accounting=accounting;
-      }
-      if (!this.editing) this.render();
-      if(!this.editing&&!this.busy)void this.processRestartIntent();
+      if(!this.editing)this.render();
+      void this.loadWorkspaceExtras(view,data.revision);
+      if(!this.editing&&!this.busy){void this.processRestartIntent();void this.processOrderIntent();void this.resumeOrderStatuses();}
     }
-    catch(e) { this.online=false; this.message=this.error(e); if (!this.editing) this.render(); }
-    finally { this.loading=false; }
+    catch(e) { if(this.view===view){this.online=false;this.message=this.error(e);if(!this.editing)this.render();} }
+    finally { if(this.loadingView===view){this.loadingView=null;this.loading=false;} }
+  }
+  httpStatus(error) { return error?.status||error?.status_code||error?.statusCode||error?.body?.status_code; }
+  async loadWorkspaceExtras(view, revision) {
+    const render=()=>{if(this.view===view&&!this.editing)this.render();};
+    if(['rolls','slots'].includes(view)&&window.QuackNfc?.request&&this._hass?.user?.is_admin){
+      try {this.labelStatus=(await window.QuackNfc.request('labels')).labels;this.labelStatusError='';}
+      catch (_) {this.labelStatusError='Etikettenstatus derzeit nicht erreichbar';}
+      render();
+    }
+    if(!['orders','costs'].includes(view)||this.accounting?.revision===revision)return;
+    try {
+      const costs=await this.api('accounting?list=orders');
+      if(this.view!==view||this.data?.revision!==revision)return;
+      this.accounting=costs.revision===revision?costs:null;
+      this.accountingError=costs.revision===revision?'':'Der Bestandsstand hat sich geändert. Kosten werden erneut geladen.';
+    } catch (error) {
+      if(this.view!==view||this.data?.revision!==revision)return;
+      this.accountingError='Kosten derzeit nicht verfügbar';
+    }
+    render();
+  }
+  consumptionFilters() {
+    return this.workspaceState('consumption').filters;
+  }
+  consumptionSelections(key) {
+    const stored=this.consumptionFilters()[key];
+    return Array.isArray(stored)?stored:stored?[stored]:[];
+  }
+  consumptionSettings() {
+    const state=this.workspaceState('consumption');
+    state.chart??={...this.consumptionCharts.defaults};
+    if(!state.chart.filamentGrouping){
+      Object.assign(state.chart,{filamentGrouping:true,group:'filament',groupKey:null,tonesOpen:false,printList:false});
+      this.rememberWorkspace();
+    }
+    return state.chart;
+  }
+  async loadConsumption() {
+    const filters=this.consumptionFilters();
+    const params=new URLSearchParams();
+    for(const key of ['from','to'])if(filters[key])params.set(key,filters[key]);
+    for(const key of ['material','color','family','palette','roll','quality',...FILAMENT_FILTERS.map(([field])=>field)]){
+      const selected=this.consumptionSelections(key);
+      for(const value of [...selected].sort())if(key!=='family'||uuidPattern.test(value))params.append(key,value);
+    }
+    const key=params.toString(),token=Symbol();
+    const visibleLoading=!this.consumption||key!==this.consumptionKey;
+    this.consumptionRequest=token;
+    this.consumptionError='';
+    this.consumptionLoading=visibleLoading;
+    if(visibleLoading)this.updateConsumption();
+    try {
+      if(filters.from&&filters.to&&filters.from>filters.to)throw Error('Das Enddatum liegt vor dem Startdatum.');
+      this.consumptionImport??=import('/quack-materials/consumption_charts.js?v=20261212.4')
+        .catch(error=>{this.consumptionImport=null;throw error;});
+      const [charts,report]=await Promise.all([
+        this.consumptionImport,
+        this.api('workspace/consumption'+(key?'?'+key:''))
+      ]);
+      if(this.view!=='consumption'||this.consumptionRequest!==token)return;
+      const signature=JSON.stringify(report);
+      const changed=visibleLoading||this.consumptionSignature!==signature||this.consumptionFailed;
+      this.consumptionCharts=charts;
+      this.consumption=report;
+      this.consumptionKey=key;
+      this.consumptionSignature=signature;
+      this.consumptionFailed=false;
+      this.consumptionLoading=false;
+      this.online=true;
+      if(changed)this.updateConsumption();
+    }catch(error){
+      if(this.view!=='consumption'||this.consumptionRequest!==token)return;
+      this.consumptionError=this.error(error);
+      this.consumptionFailed=true;
+      this.consumptionLoading=false;
+      this.updateConsumption();
+    }
+  }
+  consumptionMenuOptions(menuKey) {
+    const data=this.consumption?.filters||{};
+    const entries={
+      family:Array.isArray(data.families)?data.families:[],
+      color:(data.color||[]).map(value=>[value,value]),
+      palette:(data.palette||[]).map(value=>[value,`Enthält ${value}`]),
+      material:(data.material||[]).map(value=>[value,value]),
+      roll:[...(data.roll||[])].sort((a,b)=>a[1].localeCompare(b[1],'de')),
+      quality:[['measured','Gewogen'],['estimated','Geschätzt'],['unknown','Unbekannte Qualität']]
+    };
+    const e=escapeHtml;
+    const sections={family:'Eigene Farbfamilien',color:'Einzelne Farbtöne',palette:'Enthaltene Verlaufstöne'};
+    return (menuKey==='color'?Object.keys(sections):[menuKey]).map(key=>{
+      const options=new Map(entries[key]||data[key]||[]);
+      for(const value of this.consumptionSelections(key))if(!options.has(value)&&(key!=='family'||uuidPattern.test(value)))options.set(value,value);
+      if(!options.size)return '';
+      const choices=[...options].map(([value,label])=>`<label><input type="checkbox" data-choice="${key}" value="${e(value)}">${['color','palette'].includes(key)&&isRainbowColor(value)?`<span class="swatch" style="background:${value}" aria-hidden="true"></span>`:''}<span>${e(label)}</span></label>`).join('');
+      return menuKey==='color'?`<fieldset><legend>${sections[key]}</legend>${choices}</fieldset>`:choices;
+    }).join('')||'<small>Keine Optionen im Zeitraum</small>';
+  }
+  syncConsumptionMenus() {
+    const manage=this.shadowRoot.querySelector('[data-consumption-manage]');
+    if(manage){manage.parentElement.hidden=!this._hass?.user?.is_admin;manage.disabled=!this.consumptionCharts;}
+    for(const menu of this.shadowRoot.querySelectorAll('[data-consumption-menu]')){
+      const options=menu.querySelector('[data-choice-options]');
+      const markup=this.consumptionMenuOptions(menu.dataset.consumptionMenu);
+      if(options.choiceMarkup!==markup){options.innerHTML=markup;options.choiceMarkup=markup;}
+      const selections=[];
+      for(const choice of options.querySelectorAll('[data-choice]')){
+        choice.checked=this.consumptionSelections(choice.dataset.choice).includes(choice.value);
+        if(choice.checked)selections.push(choice.parentElement.textContent.trim());
+      }
+      const caption=selections.length>1?`${selections.length} ausgewählt`:selections[0]||'Alle';
+      menu.querySelector('[data-choice-caption]').textContent=caption;
+      menu.querySelector('summary').setAttribute('aria-label',`${menu.dataset.choiceLabel}, ${caption}`);
+      menu.querySelector('[data-clear-choices]').disabled=!selections.length;
+      for(const select of menu.querySelectorAll('[data-select-choices]')){
+        select.disabled=!options.querySelector(`[data-choice="${select.dataset.selectChoices}"]`);
+      }
+    }
+  }
+  renderConsumption() {
+    const f=this.consumptionFilters();
+    const selectAll=(key,label)=>`<button type="button" data-select-choices="${key}">${label}</button>`;
+    const select=(key,label)=>`<div class="qcc-filter-menu"><span>${label}</span><details data-consumption-menu="${key}" data-choice-label="${label}">
+      <summary><span data-choice-caption>Alle</span></summary><div class="qcc-filter-options">
+      ${key==='color'?selectAll('color','Alle Farbtöne auswählen')+selectAll('family','Alle Farbfamilien auswählen')+selectAll('palette','Alle Verlaufstöne auswählen'):selectAll(key,'Alle auswählen')}
+      <button type="button" data-clear-choices>Auswahl zurücksetzen</button><div data-choice-options></div></div></details></div>`;
+    const manage='<div class="qcc-group-toolbar" hidden><button type="button" data-consumption-manage>Gruppen verwalten</button></div>';
+    return `<section class="qcc">${manage}<div class="qcc-filters" aria-label="Filter für alle Verbrauchsdiagramme">
+      <label>Von<input type="date" data-consumption="from" value="${escapeHtml(f.from||'')}"></label>
+      <label>Bis<input type="date" data-consumption="to" value="${escapeHtml(f.to||'')}"></label>
+      ${select('material','Material')}${select('color','Farbe')}${select('roll','Rolle')}${select('quality','Buchungsqualität')}
+      ${FILAMENT_FILTERS.map(([key,label])=>select(key,label)).join('')}
+      </div><div data-consumption-panel aria-busy="${this.consumptionWaiting()}">${this.consumptionPanelContent()}</div></section>`;
+  }
+  bindConsumptionFilters() {
+    const form=this.shadowRoot.querySelector('.qcc-filters');
+    const manage=this.shadowRoot.querySelector('[data-consumption-manage]');
+    if(manage)manage.onclick=async()=>{
+      manage.disabled=true;
+      try {await this.openConsumptionGroups();}
+      catch(error){this.message=this.error(error);this.render();}
+      finally {manage.disabled=false;}
+    };
+    const menus=[...form.querySelectorAll('[data-consumption-menu]')];
+    const apply=()=>{this.rememberWorkspace();void this.loadConsumption();};
+    form.onchange=({target})=>{
+      const filters=this.consumptionFilters();
+      if(target.dataset.consumption){filters[target.dataset.consumption]=target.value;}
+      else if(target.dataset.choice){
+        const key=target.dataset.choice, selected=new Set(this.consumptionSelections(key));
+        if(target.checked)selected.add(target.value);else selected.delete(target.value);
+        filters[key]=[...selected];
+      }else return;
+      apply();
+    };
+    form.closest('article').addEventListener('click',({target})=>{
+      for(const menu of menus)if(!menu.contains(target))menu.open=false;
+      const action=target.closest('[data-clear-choices],[data-select-choices]');
+      if(!action)return;
+      const menu=action.closest('[data-consumption-menu]');
+      const filters=this.consumptionFilters(), key=menu.dataset.consumptionMenu, all=action.dataset.selectChoices;
+      for(const field of key==='color'?['family','color','palette']:[key])delete filters[field];
+      if(all)filters[all]=[...menu.querySelectorAll(`[data-choice="${all}"]`)].map(choice=>choice.value);
+      menu.querySelector('summary').focus();
+      apply();
+    });
+    form.onkeydown=event=>{
+      if(event.key!=='Escape')return;
+      const menu=event.target.closest('details[open]');
+      if(menu){event.stopPropagation();menu.open=false;menu.querySelector('summary').focus();}
+    };
+    this.syncConsumptionMenus();
+  }
+  async openConsumptionGroups() {
+    const catalog=await this.api('workspace/consumption-groups');
+    if(this.view!=='consumption'||!this.isConnected)return;
+    const e=escapeHtml;
+    const titles=catalog.groups.map(group=>[group.id,`${group.name}${group.enabled?'':' (inaktiv)'}`]);
+    const fields=`<label>Gruppe<select name="registered">${this.options([['','Neue Gruppe'],...titles],'')}</select></label><div data-group-fields></div>`;
+    const newId=newRequestId();
+    const overlay=this.editor('Gruppen verwalten',fields,async form=>{
+      const kind=form.get('kind');
+      const id=form.get('registered')||newId;
+      const previous=catalog.groups.find(group=>group.id===id);
+      const automatic=new Set(catalog.automatic_rolls?.[id]||[]);
+      const checked=new Set(form.getAll('member'));
+      const explicit=new Set(previous?.rolls||[]);
+      const rolls=[...checked].filter(roll=>kind==='manual'||!automatic.has(roll)||explicit.has(roll));
+      const excludedRolls=kind==='family'?[...new Set([...automatic,...explicit,...(previous?.excluded_rolls||[])])]
+        .filter(roll=>!checked.has(roll)):[];
+      const useDefault=kind==='family'&&form.has('use_default');
+      const range=kind==='family'&&!useDefault&&form.has('color_range')?Object.fromEntries(
+        ['hue_from','hue_to','light_from','light_to'].map(key=>[key,Number(form.get(key))])):null;
+      await this.api('workspace/consumption-groups',{revision:catalog.revision,group:{id,kind,name:form.get('name'),
+        color:form.get('swatch'),rolls,excluded_rolls:excludedRolls,range,enabled:form.has('enabled'),use_default:useDefault}});
+      return {id,kind,enabled:form.has('enabled')};
+    },{showSubmitText:true,onSaved:group=>this.applyConsumptionGroupChange(group)});
+    const select=overlay.querySelector('[name=registered]'),body=overlay.querySelector('[data-group-fields]');
+    const draw=()=>{
+      const group=catalog.groups.find(item=>item.id===select.value)||{kind:'manual',name:'',color:'#8492a2',rolls:[],enabled:true};
+      const range=group.range||{hue_from:0,hue_to:359,light_from:0,light_to:100};
+      const defaultRule=(catalog.default_ids||[]).includes(group.id);
+      const bound=(key,label,max)=>`<label>${label}<input type="number" name="${key}" min="0" max="${max}" step="1" value="${range[key]}" required></label>`;
+      const labels={archived:' · archiviert',empty:' · leer',historical:' · historisch'};
+      const automatic=new Set(catalog.automatic_rolls?.[group.id]||[]);
+      const excluded=new Set(group.excluded_rolls||[]);
+      const listed=new Set([...automatic,...excluded,...group.rolls]);
+      const renderRoll=roll=>{
+        const checked=!excluded.has(roll.id)&&(automatic.has(roll.id)||group.rolls.includes(roll.id));
+        const state=excluded.has(roll.id)?' · ausgeschlossen':automatic.has(roll.id)?' · automatisch':'';
+        return `<label><input type="checkbox" name="member" value="${e(roll.id)}"${checked?' checked':''}>${isRainbowColor(roll.color)?`<i class="swatch" aria-hidden="true" style="background:${roll.color}"></i>`:''}<span>${e(roll.name+(labels[roll.status]||'')+state+' · '+roll.id.slice(-8))}</span></label>`;
+      };
+      const assigned=catalog.rolls.filter(roll=>listed.has(roll.id)).map(renderRoll).join('');
+      const other=catalog.rolls.filter(roll=>!listed.has(roll.id)).map(renderRoll).join('');
+      body.innerHTML=`<label>Art<select name="kind">${this.options([['manual','Eigene Gruppe'],['family','Eigene Farbfamilie']],group.kind)}</select></label>
+        <label>Name<input name="name" value="${e(group.name)}" maxlength="100" required></label>
+        <label>Diagrammfarbe<input type="color" name="swatch" value="${e(group.color)}"></label>
+        <label><input name="enabled" type="checkbox"${group.enabled?' checked':''}> Gruppe aktiv</label>
+        <div class="qcc-group-range">${defaultRule?`<label><input name="use_default" type="checkbox"${group.use_default?' checked':''}> Standard-Farbregel verwenden</label>`:''}
+        <label><input name="color_range" type="checkbox"${group.range?' checked':''}> Rollen im eigenen Farbbereich automatisch aufnehmen</label>
+        <div><p class="note">Farbton in Grad. Über 359° weiter bei 0°, zum Beispiel 350° bis 15° für Rot. Helligkeit in Prozent grenzt helle und dunkle Töne ein.</p>
+        <div class="qcc-range-fields">${bound('hue_from','Farbton von',359)}${bound('hue_to','Farbton bis',359)}${bound('light_from','Helligkeit von',100)}${bound('light_to','Helligkeit bis',100)}</div></div></div>
+        <label>Rollen suchen<input type="search" data-group-search></label>
+        ${assigned?`<div class="qcc-group-rolls" role="group" aria-label="Zugeordnete und ausgeschlossene Rollen">${assigned}</div>`:''}
+        ${other?`<details data-group-other${!assigned?' open':''}><summary>Weitere Rollen</summary><div class="qcc-group-rolls" role="group" aria-label="Weitere Rollen auswählen">${other}</div></details>`:''}
+        ${group.id?'<details><summary>Gruppe löschen</summary><p class="note">Die Rollen und ihre Verbrauchsbuchungen bleiben erhalten.</p><button type="button" data-delete-group>Gruppe endgültig löschen</button></details>':''}`;
+      const toggleRange=()=>{
+        const family=body.querySelector('[name=kind]').value==='family';
+        const range=body.querySelector('.qcc-group-range');
+        const standard=range.querySelector('[name=use_default]');
+        const custom=range.querySelector('[name=color_range]');
+        custom.disabled=!!standard?.checked;
+        const active=family&&!custom.disabled&&custom.checked;
+        range.hidden=!family;
+        range.querySelector('div').hidden=!active;
+        for(const input of range.querySelectorAll('input[type=number]'))input.disabled=!active;
+      };
+      body.querySelector('[name=kind]').onchange=toggleRange;
+      body.querySelector('[name=color_range]').onchange=toggleRange;
+      const standard=body.querySelector('[name=use_default]');
+      if(standard)standard.onchange=toggleRange;
+      const remove=body.querySelector('[data-delete-group]');
+      if(remove)remove.onclick=async()=>{
+        remove.disabled=true;
+        try {
+          await this.api('workspace/consumption-groups',{revision:catalog.revision,delete:group.id});
+          overlay.querySelector('.cancel').click();
+          this.applyConsumptionGroupChange({id:group.id,enabled:false});
+        }catch(error){overlay.querySelector('.form-error').textContent=this.error(error);remove.disabled=false;}
+      };
+      body.querySelector('[data-group-search]').oninput=event=>{
+        const query=event.target.value.trim().toLocaleLowerCase('de');
+        const other=body.querySelector('[data-group-other]');
+        if(query&&other)other.open=true;
+        for(const roll of body.querySelectorAll('.qcc-group-rolls label'))roll.hidden=!roll.textContent.toLocaleLowerCase('de').includes(query);
+      };
+      toggleRange();
+    };
+    select.onchange=draw;draw();
+  }
+  applyConsumptionGroupChange(group) {
+    const state=this.consumptionSettings();
+    state.group=group.enabled?group.kind:'filament';
+    state.groupKey=group.enabled?'group:'+group.id:null;
+    if(!group.enabled||group.kind!=='family')this.consumptionFilters().family=this.consumptionSelections('family').filter(id=>id!==group.id);
+    this.consumptionKey=null;
+    this.rememberWorkspace();void this.loadConsumption();
+  }
+  consumptionWaiting() {
+    return !this.consumptionError&&(this.consumptionLoading||!this.consumption||!this.consumptionCharts);
+  }
+  consumptionPanelContent() {
+    if(this.consumptionError)return `<p class="notice warn" role="alert">${escapeHtml(this.consumptionError)}</p>`;
+    if(this.consumptionWaiting())return CONSUMPTION_SKELETON;
+    return this.consumptionCharts.renderConsumptionCharts(this.consumption,this.consumptionSettings(),this.consumptionFilters(),{
+      orderLink:id=>this.viewLink('orders','Auftrag öffnen','clipboard-text-search-outline',{open_order:id}),
+      printButton:id=>this.button('Druckkosten','cost-job',id)
+    });
+  }
+  updateConsumption() {
+    const panel=this.shadowRoot.querySelector('[data-consumption-panel]');
+    if(!panel){if(this.view==='consumption'&&!this.editing)this.render();return;}
+    if(this.editing)return;
+    const previous=this.shadowRoot.activeElement;
+    const scroller=panel.querySelector('.qcc-scroll'),offset=scroller?.scrollLeft||0;
+    panel.setAttribute('aria-busy',String(this.consumptionWaiting()));
+    panel.innerHTML=this.consumptionPanelContent();
+    this.bindConsumptionPanel(panel);
+    const nextScroller=panel.querySelector('.qcc-scroll');
+    if(nextScroller)nextScroller.scrollLeft=offset;
+    if(previous&&panel!==previous){
+      const ids=['consumptionChart','consumptionGroup','consumptionOrder','qccUnit','qccTimeline','qccToggle'];
+      const newFocus=[...panel.querySelectorAll('button,select,input')].find(input=>
+        ids.some(id=>previous.dataset?.[id]!==undefined&&input.dataset[id]===previous.dataset[id]));
+      newFocus?.focus({preventScroll:true});
+    }
+    this.syncConsumptionMenus();
+  }
+  bindConsumptionPanel(panel) {
+    if(!panel||this.consumptionWaiting()||this.consumptionError)return;
+    this.bindActions(panel);
+    const state=this.consumptionSettings();
+    this.consumptionCharts.paintConsumptionCharts(panel);
+    const apply=()=>{this.rememberWorkspace();this.updateConsumption();};
+    panel.onchange=event=>{
+      const input=event.target;
+      const key=input.dataset.consumptionChart;
+      if(key){
+        state[key]=input.value;
+        if(key==='group'){state.groupKey=null;state.printList=false;state.tonesOpen=false;}
+        apply();
+      }else if(input.dataset.consumptionOrder!==undefined){
+        const previous=state.orders??[...panel.querySelectorAll('[data-consumption-order]')]
+          .filter(choice=>choice.checked&&choice!==input).map(choice=>choice.dataset.consumptionOrder);
+        state.orders=input.checked?[...new Set([...previous,input.dataset.consumptionOrder])]:
+          previous.filter(id=>id!==input.dataset.consumptionOrder);
+        apply();
+      }
+    };
+    panel.onclick=event=>{
+      const button=event.target.closest('button');
+      if(!button||button.dataset.action)return;
+      const data=button.dataset;
+      if(data.consumptionGroup!==undefined){
+        state.groupKey=data.consumptionGroup;state.printList=false;state.tonesOpen=false;
+      }else if(data.qccUnit)state.unit=data.qccUnit;
+      else if(data.qccTimeline)state.timeline=data.qccTimeline;
+      else if(data.qccToggle)state[data.qccToggle]=!state[data.qccToggle];
+      else if(data.qccResetOrders!==undefined)state.orders=null;
+      else return;
+      apply();
+    };
+    for(const details of panel.querySelectorAll('details[data-qcc-disclosure]')){
+      details.ontoggle=()=>{if(details.isConnected){state[details.dataset.qccDisclosure]=details.open;this.rememberWorkspace();}};
+    }
+  }
+  statusIntentKey() { return 'quack-order-status-'+(this._hass?.user?.id||'local'); }
+  orderStatusIntents() {
+    try {return JSON.parse(localStorage.getItem(this.statusIntentKey())||'{}')||{};}
+    catch (_) {return {};}
+  }
+  storeStatusIntent(uuid, intent) {
+    const intents=this.orderStatusIntents();
+    if(intent)intents[uuid]=intent;
+    else delete intents[uuid];
+    localStorage.setItem(this.statusIntentKey(),JSON.stringify(intents));
+  }
+  async applyOrderStatus(intent) {
+    const stored=this.orderStatusIntents()[intent.uuid];
+    if(!stored||stored.request_key!==intent.request_key||stored.problem)return;
+    const {uuid,status,expected_status,request_key}=intent;
+    const update=(next)=>{
+      if(this.orderStatusIntents()[uuid]?.request_key===request_key)this.storeStatusIntent(uuid,next);
+    };
+    try {
+      const current=await this.api('workspace/order-status?uuid='+encodeURIComponent(uuid));
+      if(current.status===status){update(null);return true;}
+      if(current.archived||current.status!==expected_status){
+        update({...stored,problem:current.archived?'Auftrag wurde archiviert.':`Status inzwischen „${this.label(current.status)}“. Bitte erneut prüfen.`});
+        return;
+      }
+      if(this.orderStatusIntents()[uuid]?.request_key!==request_key)return;
+      await this.api('action/order_status',{uuid,status,expected_status,request_key});
+      update(null);
+      return true;
+    } catch (error) {
+      const attempts=(stored.attempts||0)+1;
+      const http=this.httpStatus(error);
+      update({...stored,attempts,problem:attempts>=3||[400,401,403,404].includes(http)
+        ?'Status konnte nicht gespeichert werden. Bitte erneut prüfen.':''});
+    }
+  }
+  async resumeOrderStatuses() {
+    if(!this.data?.can_edit||this.resumingStatus||this.view!=='orders')return;
+    const pending=Object.values(this.orderStatusIntents()).filter(intent=>!intent.problem);
+    if(!pending.length)return;
+    this.resumingStatus=true;
+    let confirmed=false;
+    try {
+      for(const intent of pending)if(await this.applyOrderStatus(intent))confirmed=true;
+    } finally {this.resumingStatus=false;}
+    if(!this.editing){
+      this.render();
+      if(confirmed&&!this.loading)await this.refresh();
+    }
+  }
+  editOrderStatus(id) {
+    const order=this.data?.orders?.find(row=>row.id===id);
+    if(!this.data?.can_edit||this.online===false||!order||order.archived)throw Error('Auftrag ist schreibgeschützt');
+    const pending=this.orderStatusIntents()[id];
+    const fields=`<p>${escapeHtml(order.title)}</p>${pending?.problem?`<p role="alert">${escapeHtml(pending.problem)}</p>`:''}<label>Status<select name="status">${this.options(ORDER_STATUSES.map(value=>[value,this.label(value)]),order.status)}</select></label>`;
+    this.editor('Auftragsstatus ändern',fields,async form=>{
+      const status=form.get('status');
+      if(status===order.status){if(pending)this.storeStatusIntent(id,null);return;}
+      const intent={uuid:id,status,expected_status:order.status,request_key:newRequestId(),attempts:0};
+      try {this.storeStatusIntent(id,intent);}
+      catch (_) {throw Error('Der Browser konnte die Statusänderung nicht für einen erneuten Versuch speichern.');}
+      await this.applyOrderStatus(intent);
+    },{onSaved:()=>void this.refresh()});
   }
   canCreateRoll() {
     return this.canChangeRoll('create') || (this.online !== false && this.data?.can_create_roll === true);
@@ -438,11 +942,11 @@ class QuackInventoryCard extends HTMLElement {
   }
   async showAccounting(scope,id) {
     const result=await this.api('accounting?'+scope+'_uuid='+encodeURIComponent(id)),e=escapeHtml;
-    const locked=!this.data.can_edit||this.online===false;
+    const locked=!this.data?.can_edit||this.online===false;
     let body='';
     if(scope==='order'){
       const o=result.order||this.data.orders.find(o=>o.id===id),customer=result.customer||this.data.customers.find(c=>c.id===o?.customer_id);
-      body+=`<p><b>${e(o?.title||id)}</b> · ${e(customer?.name||'—')} · ${this.orderStatus(o)}</p><p>${e(o?.notes)}</p><div class="detail-actions">${this.button('Auftrag bearbeiten','edit-order',id,locked||o?.archived)}${this.button(o?.archived?'Auftrag wiederherstellen':'Auftrag archivieren','archive-order',id,locked)}${this.viewLink('prints','Drucke dieses Auftrags','printer-3d',{order:id})}${customer?this.button('Kundendetails','customer-details',customer.id):''}</div>`;
+      body+=`<p><b>${e(o?.title||id)}</b> · ${e(customer?.name||'—')} · ${this.orderStatus(o)}</p>${this.orderIntakeDetails(o,result.intake)}<div class="detail-actions">${this.button('Links, Notizen und Skizze bearbeiten','edit-order-intake',id,locked||o?.archived)}${this.button('Auftrag bearbeiten','edit-order',id,locked||o?.archived)}${this.button('Auftragsstatus ändern','edit-order-status',id,locked||o?.archived)}${this.button(o?.archived?'Auftrag wiederherstellen':'Auftrag archivieren','archive-order',id,locked)}${this.viewLink('prints','Drucke dieses Auftrags','printer-3d',{order:id})}${customer?this.button('Kundendetails','customer-details',customer.id):''}</div>`;
     }
     if(scope==='order') {
       this.costStatementView=result;
@@ -462,6 +966,241 @@ class QuackInventoryCard extends HTMLElement {
     const record=result.order||result.job||result.customer||result;
     const box=this.sheet('Kosten · '+(record.title||record.job_name||record.name||id),body);
     box.querySelectorAll('[data-action]').forEach(button=>button.onclick=()=>this.handle(button.dataset.action,button.dataset.id));
+  }
+  orderIntakeDetails(order, intake={}) {
+    const e=escapeHtml;
+    const rows=(intake.components||[]).map(component=>{
+      const link=orderComponentUrl(component.url);
+      const heading=component.title?`<strong>${e(component.title)}</strong>`:'';
+      const reference=link?`<a href="${e(link)}" target="_blank" rel="noopener noreferrer">${e(link)}</a>`:'';
+      return `<li>${heading}${reference}${component.notes?`<p class="order-intake-notes">${e(component.notes)}</p>`:''}${component.sketch?.length?this.orderSketch(component.sketch,false):''}</li>`;
+    });
+    const sketch=intake.sketch||[];
+    const due=intake.due_date?`<p>Fällig am <time datetime="${e(intake.due_date)}">${this.orderDateLabel(intake.due_date)}</time></p>`:'';
+    const reminder=intake.reminder?`<p>${e(this.orderReminderLabel(intake.reminder))}</p>`:'';
+    return `<small>Auftrags-ID <code>${e(order?.id)}</code></small>${due}${reminder}${order?.notes?`<p class="order-intake-notes">${e(order.notes)}</p>`:''}${rows.length?`<h3>Komponenten</h3><ul class="order-intake-components">${rows.join('')}</ul>`:''}${sketch.length?`<h3>Skizze</h3>${this.orderSketch(sketch,false)}`:''}`;
+  }
+  orderDateLabel(value) {
+    return new Date(`${value}T12:00:00`).toLocaleDateString('de-DE',{day:'2-digit',month:'2-digit',year:'numeric'});
+  }
+  orderReminderLabel(entry) {
+    const days=['Mo','Di','Mi','Do','Fr','Sa','So'];
+    const dayText=entry.weekdays.map(day=>days[day]).join(', ');
+    if(entry.repeat==='once')return `Erinnerung am ${this.orderDateLabel(entry.start_date)} um ${entry.time} Uhr`;
+    const cadence=entry.repeat==='daily'?(entry.interval===1?'täglich':`alle ${entry.interval} Tage`):
+      (entry.interval===1?dayText:`${dayText}, alle ${entry.interval} Wochen`);
+    const start=entry.start_date?` ab ${this.orderDateLabel(entry.start_date)}`:'';
+    return `Erinnerung ${cadence} um ${entry.time} Uhr${start}`;
+  }
+  orderReminderFields(entry={}) {
+    const e=escapeHtml;
+    const repeat=entry.repeat||'once';
+    return `<div class="order-reminder-grid"><label>Wiederholung<select data-reminder-repeat>${this.options([['once','Einmalig'],['daily','Täglich'],['weekly','Wöchentlich']],repeat)}</select></label><label>Uhrzeit<input type="time" data-reminder-time value="${e(entry.time||'18:00')}"></label><label data-reminder-start-label>Startdatum<input type="date" data-reminder-start value="${e(entry.start_date)}"></label><label data-reminder-interval-label>Intervall<input type="number" data-reminder-interval min="1" max="365" step="1" value="${e(entry.interval||1)}"></label><label data-reminder-end-label>Enddatum (optional)<input type="date" data-reminder-end value="${e(entry.end_date)}"></label></div><fieldset class="order-reminder-weekdays"><legend>Wochentage</legend>${['Mo','Di','Mi','Do','Fr','Sa','So'].map((day,index)=>`<label><input type="checkbox" data-reminder-day="${index}" ${(entry.weekdays||[]).includes(index)?'checked':''}> ${day}</label>`).join('')}</fieldset>`;
+  }
+  bindOrderReminderFields(box) {
+    const find=key=>box.querySelector(`[data-reminder-${key}]`);
+    const repeat=find('repeat'), interval=find('interval');
+    const weekdays=box.querySelector('.order-reminder-weekdays');
+    const sync=()=>{
+      const recurring=repeat.value!=='once';
+      find('interval-label').hidden=!recurring;
+      interval.disabled=!recurring;
+      find('end-label').hidden=!recurring;
+      weekdays.hidden=repeat.value!=='weekly';
+      find('interval-label').firstChild.textContent=repeat.value==='weekly'?'Alle wie viele Wochen?':'Alle wie viele Tage?';
+      const startRequired=!recurring||Number(interval.value)>1;
+      find('start-label').firstChild.textContent=startRequired?'Startdatum':'Startdatum (optional)';
+    };
+    repeat.onchange=sync;
+    interval.oninput=sync;
+    sync();
+    return ()=>{
+      const start_date=find('start').value||null;
+      const time=find('time').value;
+      const recurring=repeat.value!=='once';
+      const end_date=recurring?find('end').value||null:null;
+      const step=recurring?Number(interval.value):1;
+      if(!time)throw Error('Uhrzeit für die Erinnerung auswählen.');
+      if(!Number.isInteger(step)||step<1||step>365)throw Error('Ein Intervall von 1 bis 365 eingeben.');
+      if(!start_date&&(!recurring||step>1))throw Error('Startdatum für diese Wiederholung auswählen.');
+      if(start_date&&end_date&&end_date<start_date)throw Error('Das Enddatum muss am oder nach dem Startdatum liegen.');
+      const days=Array.from(weekdays.querySelectorAll('input:checked'),input=>Number(input.dataset.reminderDay));
+      if(repeat.value==='weekly'&&!days.length)throw Error('Mindestens einen Wochentag auswählen.');
+      return {time, start_date, end_date, repeat:repeat.value, interval:step, weekdays:repeat.value==='weekly'?days:[]};
+    };
+  }
+  globalOrderReminderEditor() {
+    if(!this.data.can_edit||this.online===false)throw Error('Bestand ist schreibgeschützt');
+    const schedule=this.data.order_reminder_schedule;
+    if(!schedule)throw Error('Erinnerungsplan neu laden.');
+    const fields='<p>Jede Regel kann eine eigene Uhrzeit haben. Ohne Regeln ist die gemeinsame Erinnerung aus.</p><div data-reminder-rows></div><button type="button" data-add-reminder>+ Zeitregel</button>';
+    const readers=new Map();
+    const overlay=this.editor('Erinnerungsplan für offene Aufträge',fields,async()=>{
+      const entries=Array.from(readers.values(),read=>read());
+      this.data.order_reminder_schedule=await this.api('action/order_reminder_schedule',{revision:schedule.revision,entries});
+      this.message='Erinnerungsplan gespeichert';
+    },{showSubmitText:true});
+    const rows=overlay.querySelector('[data-reminder-rows]');
+    const add=overlay.querySelector('[data-add-reminder]');
+    const update=()=>{add.disabled=readers.size>=35;};
+    const addRow=(entry={},focus=false)=>{
+      const row=document.createElement('fieldset');
+      row.className='order-reminder-row';
+      row.innerHTML=`<legend>Zeitregel</legend>${this.orderReminderFields(entry)}<button type="button" data-remove-reminder>Regel entfernen</button>`;
+      row.querySelector('[data-remove-reminder]').onclick=()=>{readers.delete(row);row.remove();update();add.focus();};
+      rows.append(row);
+      readers.set(row,this.bindOrderReminderFields(row));
+      update();
+      if(focus)row.querySelector('select').focus();
+    };
+    schedule.entries.forEach(entry=>addRow(entry));
+    add.onclick=()=>addRow({repeat:'weekly',weekdays:[0,1,2,3,4]},true);
+  }
+  orderSketch(strokes, editable) {
+    const paths=strokes.map(stroke=>`<path d="${orderSketchPath(stroke)}"></path>`).join('');
+    return `<svg class="order-sketch${editable?' order-sketch-input':''}" viewBox="0 0 1000 500" aria-label="${editable?'Skizze mit Finger oder Maus zeichnen':'Skizze des Auftrags'}" role="img"><g fill="none" stroke="currentColor" stroke-width="5" stroke-linecap="round" stroke-linejoin="round">${paths}</g></svg>`;
+  }
+  orderSketchEditor(strokes) {
+    return `<div data-order-sketch>${this.orderSketch(strokes,true)}<div class="order-intake-controls"><button type="button" data-sketch-undo>Rückgängig</button><button type="button" data-sketch-clear>Skizze löschen</button></div></div>`;
+  }
+  bindOrderSketch(overlay, sketch) {
+    const surface=overlay.querySelector('.order-sketch-input');
+    const paths=surface.querySelector('g');
+    const undo=overlay.querySelector('[data-sketch-undo]');
+    const clear=overlay.querySelector('[data-sketch-clear]');
+    let active=null;
+    let path=null;
+    let points=sketch.reduce((count,stroke)=>count+stroke.length,0);
+    const point=event=>{
+      const bounds=surface.getBoundingClientRect();
+      const scale=Math.min(bounds.width/1000,bounds.height/500);
+      const x=(event.clientX-bounds.left-(bounds.width-1000*scale)/2)/scale;
+      const y=(event.clientY-bounds.top-(bounds.height-500*scale)/2)/scale;
+      return [Math.round(Math.max(0,Math.min(1000,x))),Math.round(Math.max(0,Math.min(500,y)))];
+    };
+    const updateButtons=()=>{undo.disabled=clear.disabled=sketch.length===0;};
+    surface.onpointerdown=event=>{
+      if(active!==null||event.button!==0||sketch.length>=100||points>=8000)return;
+      event.preventDefault();
+      active=event.pointerId;
+      surface.setPointerCapture(active);
+      path=document.createElementNS('http://www.w3.org/2000/svg','path');
+      const stroke=[point(event)];
+      sketch.push(stroke);
+      points++;
+      path.setAttribute('d',orderSketchPath(stroke));
+      paths.append(path);
+      updateButtons();
+    };
+    surface.onpointermove=event=>{
+      if(event.pointerId!==active||points>=8000)return;
+      const stroke=sketch.at(-1), next=point(event), last=stroke.at(-1);
+      if(Math.hypot(next[0]-last[0],next[1]-last[1])<2)return;
+      stroke.push(next);
+      points++;
+      path.setAttribute('d',orderSketchPath(stroke));
+    };
+    const stop=event=>{if(event.pointerId===active){active=null;path=null;}};
+    surface.onpointerup=surface.onpointercancel=surface.onlostpointercapture=stop;
+    undo.onclick=()=>{
+      if(active!==null||!sketch.length)return;
+      points-=sketch.pop().length;
+      paths.lastElementChild.remove();
+      updateButtons();
+    };
+    clear.onclick=()=>{
+      if(active!==null)return;
+      sketch.length=0;
+      points=0;
+      paths.replaceChildren();
+      updateButtons();
+    };
+    updateButtons();
+  }
+  quickOrderEditor(customerId='', record=null, intake={}) {
+    if(!this.data.can_edit||this.online===false)throw Error('Bestand ist schreibgeschützt');
+    const e=escapeHtml;
+    const customers=this.data.customers.filter(customer=>!customer.archived).map(customer=>[customer.id,customer.name]);
+    const selected=customerId||(!customers.length?'__new__':'');
+    const customerField=record?'':`<label>Kunde<select name="customer_id" required>${this.options([['','Kunde auswählen'],...customers,['__new__','+ Neuen Kunden anlegen']],selected)}</select></label><div data-inline-customer hidden><label>Kundenname<input name="new_customer_name" maxlength="256" autocomplete="name"></label></div>`;
+    const sketch=(intake.sketch||[]).map(stroke=>stroke.map(point=>[...point]));
+    const fields=`${customerField}<div data-order-components></div><button type="button" data-add-component>+ Komponente</button><label>Auftragsnotiz <span class="muted">(optional)</span><textarea rows="2" name="notes" maxlength="4000">${e(record?.notes)}</textarea></label><details ${intake.due_date||intake.reminder?'open':''}><summary>Fälligkeit und Erinnerung</summary><label>Fällig am (optional)<input type="date" name="due_date" value="${e(intake.due_date)}"></label><label><input type="checkbox" data-order-reminder-toggle ${intake.reminder?'checked':''}> Eigene Erinnerung für diesen Auftrag</label><fieldset class="order-personal-reminder" data-personal-reminder>${this.orderReminderFields(intake.reminder||{start_date:intake.due_date})}</fieldset></details><details class="order-intake-sketch" ${sketch.length?'open':''}><summary>Auftragsskizze</summary>${this.orderSketchEditor(sketch)}</details>`;
+    const drawings=new Map();
+    let pending=null;
+    const overlay=this.editor(record?'Links, Notizen und Skizze':'Neuer Auftrag',fields,async form=>{
+      const components=Array.from(overlay.querySelectorAll('[data-component]'),row=>{
+        const url=row.querySelector('[data-url]').value.trim();
+        const link=orderComponentUrl(url,true);
+        if(url&&!link){row.querySelector('[data-url]').focus();throw Error('Gültigen Link mit http:// oder https:// eingeben.');}
+        return {id:row.dataset.component,url:link,title:row.querySelector('[data-title]').value,notes:row.querySelector('[data-notes]').value,sketch:drawings.get(row)};
+      });
+      const customer=form.get('customer_id');
+      const points=[sketch,...drawings.values()].reduce((total,strokes)=>total+strokes.reduce((count,stroke)=>count+stroke.length,0),0);
+      if(points>16000)throw Error('Die Skizzen enthalten zusammen zu viele Linienpunkte. Vereinfache eine Skizze.');
+      const payload={notes:form.get('notes'),components,sketch,due_date:form.get('due_date')||null,
+        reminder:reminderToggle.checked?readReminder():null};
+      if(record){payload.uuid=record.id;payload.expected_updated_at=record.updated_at??null;}
+      else if(customer==='__new__')payload.new_customer_name=String(form.get('new_customer_name')).trim();
+      else payload.customer_id=customer;
+      if(!record&&!payload.customer_id&&!payload.new_customer_name)throw Error('Kunde auswählen oder Namen eingeben.');
+      const serialized=JSON.stringify(payload);
+      if(pending&&pending.serialized!==serialized)throw Error('Speicherantwort unklar. Bitte versuche es mit denselben Eingaben erneut.');
+      pending ||= {serialized,request:{...JSON.parse(serialized),request_key:newRequestId()}};
+      try {
+        const result=await this.api('action/quick_order',pending.request);
+        this.message='Auftrag gespeichert';
+        await this.refresh();
+        return result;
+      } catch(error) {
+        const status=error.status||error.status_code||error.statusCode||error.body?.status_code;
+        if(status>=400&&status<500)pending=null;
+        throw error;
+      }
+    },{showSubmitText:true,onSaved:record?()=>this.handle('cost-order',record.id):undefined});
+    const reminderToggle=overlay.querySelector('[data-order-reminder-toggle]');
+    const personalFields=overlay.querySelector('[data-personal-reminder]');
+    const readReminder=this.bindOrderReminderFields(personalFields);
+    const syncReminder=()=>{
+      personalFields.hidden=!reminderToggle.checked;
+      personalFields.disabled=!reminderToggle.checked;
+      const start=personalFields.querySelector('[data-reminder-start]');
+      if(reminderToggle.checked&&!start.value)start.value=overlay.querySelector('[name=due_date]').value;
+    };
+    reminderToggle.onchange=syncReminder;
+    syncReminder();
+    const select=overlay.querySelector('[name=customer_id]');
+    const name=overlay.querySelector('[name=new_customer_name]');
+    if(select){
+      const syncCustomer=()=>{
+        const newCustomer=select.value==='__new__';
+        name.closest('[data-inline-customer]').hidden=!newCustomer;
+        name.required=newCustomer;
+        name.disabled=!newCustomer;
+      };
+      select.onchange=()=>{syncCustomer();if(!name.disabled)name.focus();};
+      syncCustomer();
+    }
+    const rows=overlay.querySelector('[data-order-components]');
+    const add=overlay.querySelector('[data-add-component]');
+    const addRow=(component={},focus=false)=>{
+      const row=document.createElement('div');
+      row.className='order-component';
+      row.dataset.component=component.id||newRequestId();
+      const drawing=(component.sketch||[]).map(stroke=>stroke.map(point=>[...point]));
+      row.innerHTML=`<label>Titel (optional)<input data-title maxlength="256" value="${e(component.title)}"></label><div class="order-component-head"><label>Link <input data-url type="text" inputmode="url" autocapitalize="off" spellcheck="false" maxlength="4096" placeholder="https://…" value="${e(component.url)}"></label><button type="button" class="roll-action" data-remove-component aria-label="Komponente entfernen" title="Komponente entfernen"><ha-icon icon="mdi:close" aria-hidden="true"></ha-icon><span class="icon-fallback" aria-hidden="true">×</span></button></div><details ${drawing.length||component.notes?'open':''}><summary>Notiz und Skizze</summary><label>Notiz (optional)<textarea data-notes rows="2" maxlength="4000">${e(component.notes)}</textarea></label>${this.orderSketchEditor(drawing)}</details>`;
+      row.querySelector('[data-remove-component]').onclick=()=>{drawings.delete(row);row.remove();add.disabled=false;add.focus();};
+      rows.append(row);
+      drawings.set(row,drawing);
+      this.bindOrderSketch(row.querySelector('[data-order-sketch]'),drawing);
+      add.disabled=rows.children.length>=50;
+      if(focus)row.querySelector('[data-url]').focus();
+    };
+    const components=intake.components||[];
+    if(components.length)components.forEach(component=>addRow(component));
+    else addRow();
+    add.onclick=()=>addRow({},true);
+    this.bindOrderSketch(overlay.querySelector('.order-intake-sketch [data-order-sketch]'),sketch);
+    (select&&(!select.value?select:select.value==='__new__'?name:rows.querySelector('[data-url]'))||rows.querySelector('[data-url]')).focus();
   }
   nfcText(en, de) { return de; }
   consumeNfc(scan) {
@@ -699,8 +1438,12 @@ class QuackInventoryCard extends HTMLElement {
   }
   rememberWorkspace() { this.workspaceState().query=this.query||'';try{if(typeof sessionStorage!=='undefined')sessionStorage.setItem('quack-workspace-'+(this._hass?.user?.id||'local'),JSON.stringify(window.QuackWorkspaceState[this._hass?.user?.id||'local']));}catch(_){} }
   setConfig(config) {
-    if(this.configured)this.rememberWorkspace(); this.view=config.view||'rolls'; this.query=this.workspaceState().query;this.configured=true;this.appliedRoute=false;
-    if(this.data&&!this.editing){this.render();if(['orders','costs'].includes(this.view))void this.refresh();}
+    const changed=this.view!==(config.view||'rolls');
+    if(this.configured&&changed)this.previousListView=this.view;
+    if(this.configured)this.rememberWorkspace();
+    if(changed&&this.isConnected){this.data=null;this.consumption=null;this.accountingError='';}
+    this.view=config.view||'rolls'; this.query=this.workspaceState().query;this.configured=true;this.appliedRoute=false;
+    if(this.isConnected&&!this.editing){this.render();if(changed)void this.refresh();}
   }
   label(value) {
     return ({active:'Aktiv',draft:'Entwurf',completed:'Abgeschlossen',cancelled:'Storniert',failed:'Fehlgeschlagen',discarded:'Verworfen',quack_native:'QuackSlicer-Import',printing:'Druckt',paused:'Pausiert',reserved:'Reserviert',needs_review:'Prüfung nötig',archived:'Archiviert',estimated:'Geschätzt',measured:'Gewogen',unknown:'Unbekannt',quack_provider:'QuackSlicer',printer_observation:'Druckerbeobachtung',unassigned:'Ohne Auftrag',material:'Material',electricity:'Strom',machine_wear:'Maschinenverschleiß',maintenance:'Wartung',repair_reserve:'Reparaturrücklage',design:'Konstruktion',other:'Sonstiges'})[value]||value||'—';
@@ -761,7 +1504,7 @@ class QuackInventoryCard extends HTMLElement {
     return `<a class="roll-action" href="${escapeHtml(url)}" title="${escapeHtml(label)}" aria-label="${escapeHtml(label)}"><ha-icon icon="mdi:${escapeHtml(icon)}" aria-hidden="true"></ha-icon></a>`;
   }
   button(label,action,id='',disabled=false) {
-    const icons={'preheat':'radiator','preheat-refresh':'refresh','preheat-cancel':'cancel','preheat-retry':'restart','preheat-skip':'skip-next','preheat-extend':'timer-plus-outline','nfc-settings':'cellphone-cog','label-nfc-confirm':'check-circle-outline','label-reset':'backup-restore','new-roll':'plus','new-customer':'account-plus','new-order':'clipboard-plus-outline','mark-paid':'cash-check','cost-statement':'file-document-outline','restart-review':'restart-alert','new-extra-cost':'plus','edit-extra-cost':'pencil','remove-extra-cost':'delete-outline','edit-roll':'pencil','edit-customer':'pencil','edit-order':'pencil','cost-order':'clipboard-text-search-outline','cost-customer':'account-cash-outline','cost-job':'cash-multiple','assign-order':'clipboard-arrow-right-outline','archive-customer':'archive','archive-order':'archive','open-invoice':'file-document-outline','create-invoice':'file-document-plus-outline','print-document':'printer','download-html':'file-download-outline','download-text':'text-box-outline','clear':'link-off','scan':'qrcode-scan','nfc-link':'cellphone-nfc','nfc-unlink':'cellphone-off','reconcile':'scale','reconcile-provider':'scale','set-print-status':'clipboard-edit-outline','edit-print-status':'clipboard-edit-outline','discard-provider':'cancel','correct-consumption':'pencil','export-recovery':'database-export-outline','roll-details':'information-outline','customer-details':'account-search-outline','slot-pick':'tray-arrow-down','customer-new-order':'clipboard-plus-outline','reset-filters':'filter-remove-outline','prev-page':'chevron-left','next-page':'chevron-right','refresh':'refresh'};
+    const icons={'preheat':'radiator','preheat-refresh':'refresh','preheat-cancel':'cancel','preheat-retry':'restart','preheat-skip':'skip-next','preheat-extend':'timer-plus-outline','nfc-settings':'cellphone-cog','label-nfc-confirm':'check-circle-outline','label-reset':'backup-restore','new-roll':'plus','new-customer':'account-plus','new-order':'clipboard-plus-outline','order-reminder-settings':'bell-outline','mark-paid':'cash-check','cost-statement':'file-document-outline','restart-review':'restart-alert','new-extra-cost':'plus','edit-extra-cost':'pencil','remove-extra-cost':'delete-outline','edit-roll':'pencil','edit-customer':'pencil','edit-order':'pencil','edit-order-status':'progress-clock','edit-order-intake':'note-edit-outline','cost-order':'clipboard-text-search-outline','cost-customer':'account-cash-outline','cost-job':'cash-multiple','assign-order':'clipboard-arrow-right-outline','archive-customer':'archive','archive-order':'archive','open-invoice':'file-document-outline','create-invoice':'file-document-plus-outline','print-document':'printer','download-html':'file-download-outline','download-text':'text-box-outline','clear':'link-off','scan':'qrcode-scan','nfc-link':'cellphone-nfc','nfc-unlink':'cellphone-off','reconcile':'scale','reconcile-provider':'scale','set-print-status':'clipboard-edit-outline','edit-print-status':'clipboard-edit-outline','discard-provider':'cancel','correct-consumption':'pencil','export-recovery':'database-export-outline','roll-details':'information-outline','customer-details':'account-search-outline','slot-pick':'tray-arrow-down','customer-new-order':'clipboard-plus-outline','reset-filters':'filter-remove-outline','prev-page':'chevron-left','next-page':'chevron-right','refresh':'refresh'};
     if(action.startsWith('archive-')){const record=(action.endsWith('order')?this.data?.orders:this.data?.customers)?.find(r=>r.id===id);if(record?.archived)return this.rollButton(label,'archive-arrow-up',action,id,disabled);}
     return this.rollButton(label,icons[action]||'information-outline',action,id,disabled);
   }
@@ -788,7 +1531,7 @@ class QuackInventoryCard extends HTMLElement {
     if(this.view==='customers')filters+=select('activeOrders','Offene Aufträge',[['yes','Vorhanden'],['no','Keine']]);
     if(this.view==='history')filters+=select('roll','Rolle',(d.spools||[]).map(r=>[r.uuid,rollDisplayName(r)]));
     const sorts=({rolls:[['name','Rolle'],['material','Material'],['available','Verfügbar'],['remaining','Restbestand'],['slot','Slot']],orders:[['name','Auftrag'],['customer','Kunde'],['status','Status'],['quote','Angebot'],['net','Berechnet (netto)']],customers:[['name','Kunde']],prints:[['date','Datum'],['name','Druck'],['status','Status'],['customer','Kunde'],['available','Verbrauch']],history:[['date','Zeit'],['amount','Bestandsänderung']]})[this.view]||[['name','Name']];
-    return `<div class="toolbar"><label class="search-label">Suche<input class="search" placeholder="${({rolls:'Rolle, Material oder Profil',orders:'Auftrag oder Kunde',prints:'Druck, Auftrag oder Kunde',customers:'Kunde oder Kontakt'})[this.view]||'In dieser Ansicht suchen'}" value="${e(this.query)}"></label>${this.button('Filter zurücksetzen','reset-filters')}</div><details class="filters" ${s.filtersOpen?'open':''}><summary><ha-icon icon="mdi:filter-variant" aria-hidden="true"></ha-icon> Filter${Object.entries(f).some(([k,v])=>v&&(k!=='archive'||v!=='active'))?' aktiv':''}</summary><div class="filter-grid">${filters}</div></details><div class="sorting"><label>Sortierung<select data-sort>${this.options(sorts,s.sort)}</select></label><label>Richtung<select data-direction>${this.options([['asc','Aufsteigend'],['desc','Absteigend']],s.direction)}</select></label><label>Zeilen<select data-size>${this.options([['10','10'],['25','25'],['50','50'],['100','100']],String(s.size))}</select></label></div>`;
+    return `<div class="toolbar"><label class="search-label">Suche<input class="search" placeholder="${({rolls:'Rolle, Material oder Profil',orders:'Auftrag oder Kunde',prints:'Druck, Auftrag oder Kunde',customers:'Kunde oder Kontakt'})[this.view]||'In dieser Ansicht suchen'}" value="${e(this.query)}"></label>${this.button('Filter zurücksetzen','reset-filters')}</div><details class="filters" ${s.filtersOpen?'open':''}><summary><ha-icon icon="mdi:filter-variant" aria-hidden="true"></ha-icon> Filter${Object.entries(f).some(([k,v])=>v&&(k!=='archive'||v!=='active'))?' aktiv':''}</summary><div class="filter-grid">${filters}</div></details><div class="sorting"><label>Sortierung<select data-sort>${this.options(sorts,s.sort)}</select></label><label>Richtung<select data-direction>${this.options([['asc','Aufsteigend'],['desc','Absteigend']],s.direction)}</select></label>${this.continuousView()?'':`<label>Zeilen<select data-size>${this.options([['10','10'],['25','25'],['50','50'],['100','100']],String(s.size))}</select></label>`}</div>`;
   }
   listTable(columns,rows) {
     const e=escapeHtml,s=this.workspaceState();
@@ -799,6 +1542,15 @@ class QuackInventoryCard extends HTMLElement {
     const states={draft:['pencil-outline','draft'],active:['progress-clock','active'],completed:['check-circle-outline','completed'],cancelled:['close-circle-outline','cancelled']};
     const [icon,state]=states[order?.status]||['help-circle-outline','unknown'],e=escapeHtml;
     return `<span class="order-status order-status-${state}"><ha-icon icon="mdi:${icon}" aria-hidden="true"></ha-icon><span>${e(this.label(order?.status||'unknown'))}</span></span>${order?.archived?'<span class="order-status order-status-archived"><ha-icon icon="mdi:archive-outline" aria-hidden="true"></ha-icon> Archiviert</span>':''}`;
+  }
+  slotAssignmentStatus(slot) {
+    const entry=(this.data?.printer_assignment?.pending||[]).find(item=>item.slot===slot);
+    if(!entry)return '';
+    const error=entry.confirmation_failed===true;
+    const label=error?'Zuweisung nicht bestätigt':entry.processing?'Wartet auf Drucker':'Zuweisung noch nicht bestätigt';
+    const detail=error&&entry.message?'<small>'+escapeHtml(entry.message)+'</small>':'';
+    return '<div class="slot-assign-status '+(error?'slot-assign-error':'')+'" role="status">'+
+      '<ha-icon icon="mdi:'+(error?'alert-circle-outline':'clock-outline')+'" aria-hidden="true"></ha-icon> '+label+detail+'</div>';
   }
   slotRollSummary(r) {
     const e=escapeHtml;
@@ -828,17 +1580,181 @@ class QuackInventoryCard extends HTMLElement {
     const family=this.rollColorFamily(roll);
     return family==='Regenbogen'?family+' · '+roll.rainbow_preview.colors.join(' → '):family+' · '+(roll.color||'—');
   }
+  canEditNozzleProfiles(roll) {
+    return this.online!==false && this.data?.can_edit===true &&
+      Array.isArray(this.data.published_material_profiles) && roll.status!=='archived';
+  }
+  nozzleContextText(key) {
+    const [model,diameter,flow]=key.split('|');
+    return [model,diameter.replace('.',',')+' mm',flow==='high_flow'?'High Flow':'Standard'].join(' · ');
+  }
+  nozzleProfiles(roll) {
+    const e=escapeHtml,write=this.canEditNozzleProfiles(roll);
+    const variants=Object.entries(roll.material_profile_variants||{}).sort(([a],[b])=>{
+      const [am,ad,af]=a.split('|'),[bm,bd,bf]=b.split('|');
+      return am.localeCompare(bm)||Number(ad)-Number(bd)||af.localeCompare(bf);
+    });
+    const base=roll.material_profile?.name||roll.material_preset;
+    const rows=variants.map(([key,profile])=>{
+      const id=roll.uuid+'|'+key;
+      const actions=write?this.rollButton('Düsenprofil ändern','pencil','profile-variant-edit',id)
+        +this.rollButton('Düsenprofil löschen','delete-outline','profile-variant-delete',id):'';
+      return '<div class="nozzle-profile-row"><span><small>'+e(this.nozzleContextText(key))+
+        '</small><strong>'+e(profile.name)+'</strong></span><span class="detail-actions">'+actions+'</span></div>';
+    }).join('');
+    const open=this.expandedNozzleProfiles?.has(roll.uuid);
+    return '<details class="nozzle-profiles" data-nozzle-profiles="'+e(roll.uuid)+'" '+(open?'open':'')+
+      '><summary><ha-icon icon="mdi:nozzle-outline" aria-hidden="true"></ha-icon> Gespeicherte Düsenprofile ('+variants.length+
+      ')</summary>'+(rows||'<p class="muted">Keine düsenspezifischen Profile gespeichert.</p>')+
+      (base?'<div class="nozzle-profile-row"><span><small>Allgemeines Profil</small><strong>'+e(base)+'</strong></span></div>':'')+
+      (write?this.rollButton('Düsenprofil hinzufügen','plus','profile-variant-add',roll.uuid):'')+'</details>';
+  }
+  profileVariantEditor(action, id) {
+    const [uuid,...parts]=id.split('|');
+    const roll=this.roll(uuid);
+    if(!roll||!this.canEditNozzleProfiles(roll))throw Error('Düsenprofile sind schreibgeschützt.');
+    const key=parts.join('|'),old=roll.material_profile_variants?.[key],e=escapeHtml;
+    const add=action==='profile-variant-add',remove=action==='profile-variant-delete';
+    if(!add&&!old)throw Error('Die Profilvariante ist nicht mehr vorhanden. Bitte Bestand aktualisieren.');
+    const family=type=>type==='ASA+'?'ASA':type;
+    const profiles=this.data.published_material_profiles.filter(profile=>family(profile.material_type)===family(roll.material_type));
+    const choices=[['','Profil auswählen'],...profiles.map(profile=>[profile.sha256,
+      profile.name+' · '+profile.sha256.slice(0,8)])];
+    const title=add?'Düsenprofil hinzufügen':remove?'Düsenprofil löschen':'Düsenprofil ändern';
+    let fields='<p>'+e(rollDisplayName(roll))+'</p>';
+    fields+=add?this.field('printer_model','Druckermodell','','text',true)+this.field('nozzle_diameter','Düsendurchmesser (mm)','','text',true)+
+      '<label>Flow<select name="flow_type"><option value="standard">Standard</option><option value="high_flow">High Flow</option></select></label>':
+      '<p><b>'+e(this.nozzleContextText(key))+'</b><br>'+e(old.name)+'</p>';
+    fields+=remove?'<p>Nur diese Kombination wird entfernt. Andere Profile bleiben gespeichert.</p>':
+      '<label>Gespeichertes Profil<select name="source_profile_sha256">'+this.options(choices,old?.sha256||'')+'</select></label>'+
+      '<label>Oder Quack-Profilimport (JSON)<input name="material_profile_file" type="file" accept=".json,application/json"></label>';
+    const revision=this.data.revision,requestKey=newRequestId();
+    let pending=null;
+    return this.editor(title,fields,async form=>{
+      const model=add?String(form.get('printer_model')||'').trim():parts[0];
+      const raw=add?String(form.get('nozzle_diameter')||'').trim().replace(',','.'):parts[1];
+      if(!model||model.includes('|')||!/^\d+(?:\.\d+)?$/.test(raw)||!Number.isFinite(Number(raw))||Number(raw)<=0)
+        throw Error('Gültiges Druckermodell und positiven Düsendurchmesser eingeben.');
+      const diameter=String(Number(raw)),flow=add?String(form.get('flow_type')):parts[2];
+      if(add&&roll.material_profile_variants?.[[model,diameter,flow].join('|')])
+        throw Error('Diese Kombination existiert bereits. Bitte das vorhandene Profil bearbeiten.');
+      const payload={uuid,revision,request_key:requestKey,
+        profile_context:{printer_model:model,nozzle_diameter:diameter,flow_type:flow},expected_profile_sha256:old?.sha256||null};
+      const file=form.get('material_profile_file');
+      if(!remove&&file?.size){
+        if(file.size>262144)throw Error('Die Profildatei ist größer als 256 KB.');
+        try {payload.material_profile=JSON.parse(await file.text());}catch(_){throw Error('Ungültige Quack-Profildatei (JSON).');}
+      } else {
+        const profile=form.get('source_profile_sha256');
+        if(!remove&&!profiles.some(entry=>entry.sha256===profile))throw Error('Ein Profil auswählen oder eine Quack-Profildatei hochladen.');
+        payload.source_profile_sha256=remove?null:profile;
+      }
+      const fingerprint=JSON.stringify(payload);
+      if(pending&&pending!==fingerprint)throw Error('Speicherstatus unklar. Dieselbe Auswahl erneut prüfen.');
+      pending=fingerprint;
+      try{
+        const result=await this.api('profile_variant',payload);
+        await this.refresh();
+        return result;
+      }catch(error){
+        if([400,403,409,422].includes(error.status||error.status_code||error.statusCode))pending=null;
+        throw error;
+      }
+    },{submitLabel:remove?'Profil löschen':'Speichern'});
+  }
   rollCards(rows,locked) {
     const e=escapeHtml;this.expandedRolls??=new Set();
     return `<div class="roll-list">${rows.map(r=>{
       const slot=this.data.slots?.find(s=>s.spool_uuid===r.uuid)?.id||'—',archived=r.status==='archived';
       const remaining=r.remaining_mg==null?'Unbekannt':this.grams(r.remaining_mg)+' g';
-      return `<details class="roll-card" data-roll="${e(r.uuid)}" ${this.expandedRolls.has(r.uuid)?'open':''}><summary class="roll-summary">${this.spoolGauge(r)}<span class="roll-identity"><span class="roll-brand">${e(r.manufacturer||'Unbekannte Marke')}<span class="roll-material">${e(r.material_type||'—')}</span></span><strong class="roll-product" title="${e(rollDisplayName(r))}">${e(rollDisplayName(r))}</strong><span class="roll-quick"><span class="roll-remaining" title="Restbestand · ${e(this.label(r.weight_quality||'unknown'))}">${e(remaining)}</span><span class="roll-slot" title="Zugeordneter Druckerslot">${e(slot)}</span>${this.labelBadges(r.uuid)}${archived?'<span class="muted">Archiv</span>':''}</span></span><span class="roll-chevron" aria-hidden="true">⌄</span></summary><div class="roll-expanded"><dl><div><dt>Farbe</dt><dd>${e(this.rollColorLabel(r))}</dd></div><div><dt>Materialprofil</dt><dd>${e(materialProfileLabel(r))}</dd></div><div><dt>Verfügbar / reserviert</dt><dd>${r.available_mg==null?'Unbekannt':this.grams(r.available_mg)+' g'} / ${this.grams(r.reserved_mg)} g</dd></div><div><dt>Nennmenge</dt><dd>${Number.isFinite(r.nominal_mg)&&r.nominal_mg>0?this.grams(r.nominal_mg)+' g':'Unbekannt'}</dd></div><div><dt>Bestandsqualität</dt><dd>${e(this.label(r.weight_quality||'unknown'))}</dd></div><div><dt>Rollenpreis</dt><dd>${this.money(r.material_price_per_kg_micros)}/kg</dd></div><div><dt>Rollen-ID</dt><dd><code>${e(r.uuid)}</code></dd></div></dl><div class="detail-actions">${this.rollButton('Rolle zuordnen','tray-arrow-down','assign-roll',r.uuid,locked||archived||r.remaining_mg===0)}${this.rollButton('Rolle bearbeiten','pencil','edit-roll',r.uuid,!this.canChangeRoll('edit')||archived)}${this.rollButton('Restbestand wiegen','scale','weigh',r.uuid,!this.canChangeRoll('weigh')||archived)}${this.rollButton('QR-Etikett','qrcode','label',r.uuid)}${this.rollButton('NFC schreiben','nfc','nfc-write',r.uuid,locked||!window.QuackNfc?.canWrite(this._hass),'Benötigt die NFC-fähige Companion-App')}${this.button('Rollendetails','roll-details',r.uuid)}${this.rollButton(archived?'Wiederherstellen':'Archivieren',archived?'archive-arrow-up':'archive',archived?'restore':'archive',r.uuid,!this.canChangeRoll('archive'))}</div>${this.rainbowSummary(r)}</div></details>`;
+      return `<details class="roll-card" data-roll="${e(r.uuid)}" ${this.expandedRolls.has(r.uuid)?'open':''}><summary class="roll-summary">${this.spoolGauge(r)}<span class="roll-identity"><span class="roll-brand">${e(r.manufacturer||'Unbekannte Marke')}<span class="roll-material">${e(r.material_type||'—')}</span></span><strong class="roll-product" title="${e(rollDisplayName(r))}">${e(rollDisplayName(r))}</strong><span class="roll-quick"><span class="roll-remaining" title="Restbestand · ${e(this.label(r.weight_quality||'unknown'))}">${e(remaining)}</span><span class="roll-slot" title="Zugeordneter Druckerslot">${e(slot)}</span>${this.labelBadges(r.uuid)}${archived?'<span class="muted">Archiv</span>':''}</span></span><span class="roll-chevron" aria-hidden="true">⌄</span></summary><div class="roll-expanded"><dl><div><dt>Farbe</dt><dd>${e(this.rollColorLabel(r))}</dd></div><div><dt>Verfügbar / reserviert</dt><dd>${r.available_mg==null?'Unbekannt':this.grams(r.available_mg)+' g'} / ${this.grams(r.reserved_mg)} g</dd></div>${r.book_balance_mg<0?`<div><dt>Rechnerischer Bestand</dt><dd>${this.grams(r.book_balance_mg)} g</dd></div>`:''}<div><dt>Nennmenge</dt><dd>${Number.isFinite(r.nominal_mg)&&r.nominal_mg>0?this.grams(r.nominal_mg)+' g':'Unbekannt'}</dd></div><div><dt>Bestandsqualität</dt><dd>${e(this.label(r.weight_quality||'unknown'))}</dd></div><div><dt>Rollenpreis</dt><dd>${this.money(r.material_price_per_kg_micros)}/kg</dd></div><div><dt>Rollen-ID</dt><dd><code>${e(r.uuid)}</code></dd></div></dl><div class="detail-actions">${this.rollButton('Rolle zuordnen','tray-arrow-down','assign-roll',r.uuid,locked||archived||r.remaining_mg===0)}${this.rollButton('Rolle bearbeiten','pencil','edit-roll',r.uuid,!this.canChangeRoll('edit')||archived)}${this.rollButton('Restbestand wiegen','scale','weigh',r.uuid,!this.canChangeRoll('weigh')||archived)}${this.rollButton('QR-Etikett','qrcode','label',r.uuid)}${this.rollButton('NFC schreiben','nfc','nfc-write',r.uuid,locked||!window.QuackNfc?.canWrite(this._hass),'Benötigt die NFC-fähige Companion-App')}${this.button('Rollendetails','roll-details',r.uuid)}${this.rollButton(archived?'Wiederherstellen':'Archivieren',archived?'archive-arrow-up':'archive',archived?'restore':'archive',r.uuid,!this.canChangeRoll('archive'))}</div>${this.nozzleProfiles(r)}${this.rainbowSummary(r)}</div></details>`;
     }).join('')||'<p class="notice">Keine passenden Rollen. Filter zurücksetzen oder Archiv einschließen.</p>'}</div>`;
+  }
+  rollFilamentProperties(id) {
+    const properties=this.data?.filament_properties?.[id];
+    const edit=this.data?.can_edit&&this._hass?.user?.is_admin?this.button('Eigenschaften bearbeiten','edit-filament-properties',id):'';
+    if(!properties)return edit?`<div class="detail-actions">${edit}</div>`:'';
+    const labels=this.data.filament_property_labels||{},e=escapeHtml;
+    const fields=[['Produktvariante',properties.product_variant_name],['Produktlinie',properties.series],['Farbname',properties.color_label],
+      ...FILAMENT_FILTERS.map(([key,label])=>[label,labels[key]?.[properties[key]||'unknown']||'Unbekannt'])];
+    const palette=(properties.palette||[]).filter(isRainbowColor).map(color=>`<span><i class="swatch" style="background:${color}" aria-hidden="true"></i>${color}</span>`).join('');
+    return `<section class="filament-properties" aria-label="Materialeigenschaften"><h3>Materialeigenschaften</h3><dl>${fields.filter(([,value])=>value).map(([label,value])=>`<div><dt>${e(label)}</dt><dd>${e(value)}</dd></div>`).join('')}</dl>${palette?`<p class="filament-palette" aria-label="Verlaufstöne">${palette}</p>`:''}${edit?`<div class="detail-actions">${edit}</div>`:''}</section>`;
+  }
+  updateFilamentProperties(catalog) {
+    if(this.data){
+      this.data.filament_properties=catalog.rolls;
+      this.data.filament_property_labels=catalog.choices;
+    }
+  }
+  async editFilamentProperties(id) {
+    const roll=this.roll(id);
+    if(!roll)return;
+    const catalog=await this.api('workspace/filament-properties');
+    const current=catalog.rolls[id]||{},e=escapeHtml;
+    const fields=FILAMENT_FILTERS.map(([key,label])=>{
+      const options=Object.entries(catalog.choices[key]);
+      if(key!=='color_type')options.push(['__new__','Neuen Wert anlegen …']);
+      return `<label>${label}<select name="${key}" data-edit-trait>${this.options(options,current[key]||'unknown')}</select></label>${key!=='color_type'?`<label data-new-trait="${key}" hidden>Neuer Wert für ${e(label)}<input name="new_${key}" maxlength="80" disabled></label>`:''}`;
+    }).join('');
+    const overlay=this.editor('Materialeigenschaften bearbeiten',`<p>${e(rollDisplayName(roll))}</p>${fields}`,async form=>{
+      const values={},newValues={};
+      for(const [key] of FILAMENT_FILTERS){
+        const value=form.get(key);
+        values[key]=value==='__new__'?'unknown':value;
+        if(value==='__new__')newValues[key]=form.get('new_'+key);
+      }
+      return this.api('workspace/filament-properties',{action:'save-roll',revision:catalog.revision,roll:id,values,new_values:newValues});
+    },{showSubmitText:true,onSaved:catalog=>{this.updateFilamentProperties(catalog);this.rollDetails(id);}});
+    for(const select of overlay.querySelectorAll('[data-edit-trait]')){
+      const label=overlay.querySelector(`[data-new-trait="${select.name}"]`);
+      if(!label)continue;
+      const input=label.querySelector('input');
+      select.onchange=()=>{
+        const isNew=select.value==='__new__';
+        label.hidden=!isNew;input.disabled=!isNew;input.required=isNew;
+        if(isNew)input.focus();
+      };
+    }
+  }
+  async editFilamentCatalog() {
+    const catalog=await this.api('workspace/filament-properties');
+    const editable=FILAMENT_FILTERS.filter(([key])=>key!=='color_type');
+    const fields=`<label>Eigenschaft<select name="field">${this.options(editable,'effect')}</select></label>
+      <label>Eigener Wert<select name="value"></select></label>
+      <label>Bezeichnung<input name="name" maxlength="80" required></label>
+      <p class="note" data-trait-options></p>
+      <details data-trait-delete hidden><summary>Eigenen Wert löschen</summary><button type="button" data-delete-trait>Wert löschen</button></details>`;
+    const overlay=this.editor('Eigenschaften verwalten',fields,form=>this.api('workspace/filament-properties',{
+      action:'save-choice',revision:catalog.revision,field:form.get('field'),id:form.get('value'),name:form.get('name')
+    }),{showSubmitText:true,onSaved:result=>{this.updateFilamentProperties(result);this.render();}});
+    const field=overlay.querySelector('[name=field]'),value=overlay.querySelector('[name=value]'),name=overlay.querySelector('[name=name]');
+    const remove=overlay.querySelector('[data-trait-delete]');
+    const sync=()=>{
+      name.value=catalog.custom[field.value]?.[value.value]||'';
+      remove.hidden=!value.value;remove.open=false;
+    };
+    field.onchange=()=>{
+      value.innerHTML=this.options([['','Neuen Wert anlegen'],...Object.entries(catalog.custom[field.value]||{})],'');
+      overlay.querySelector('[data-trait-options]').textContent='Verfügbare Werte: '+Object.values(catalog.choices[field.value]).join(', ');
+      sync();
+    };
+    value.onchange=sync;
+    const button=remove.querySelector('button');
+    button.onclick=async()=>{
+      button.disabled=true;
+      try{
+        const result=await this.api('workspace/filament-properties',{action:'delete-choice',revision:catalog.revision,field:field.value,id:value.value});
+        this.updateFilamentProperties(result);
+        overlay.querySelector('.cancel').click();
+      }catch(error){overlay.querySelector('.form-error').textContent=this.error(error);button.disabled=false;}
+    };
+    field.onchange();
   }
   rollDetails(id) {
     const r=this.roll(id);if(!r)return;const e=escapeHtml,locked=!this.data.can_edit||this.online===false,archived=r.status==='archived';
     const box=this.sheet(rollDisplayName(r),`<p>${e(r.manufacturer)} · ${e(r.material_type)} · ${e(this.label(r.status))}</p><p><b>${r.remaining_mg==null?'Unbekannt':this.grams(r.remaining_mg)+' g'} Restbestand</b> · ${r.available_mg==null?'Unbekannt':this.grams(r.available_mg)+' g'} verfügbar · ${this.grams(r.reserved_mg)} g reserviert<br>${e(this.label(r.weight_quality))} · ${this.money(r.material_price_per_kg_micros)}/kg</p><p>Materialprofil: ${e(materialProfileLabel(r))}</p><p>Druckerersatz: ${e(r.bambu_material||'Nicht konfiguriert')} · ${e(r.color)}</p><p><code>${e(id)}</code></p><div class="detail-actions">${this.rollButton('Rolle zuordnen','tray-arrow-down','assign-roll',id,locked||archived||r.remaining_mg===0)}${this.rollButton('Rolle bearbeiten','pencil','edit-roll',id,!this.canChangeRoll('edit')||archived)}${this.rollButton('Restbestand wiegen','scale','weigh',id,!this.canChangeRoll('weigh')||archived)}${this.rollButton('QR-Etikett','qrcode','label',id)}${this.rollButton('NFC schreiben','nfc','nfc-write',id,locked||!window.QuackNfc?.canWrite(this._hass),'Benötigt die NFC-fähige Companion-App')}${this.rollButton(archived?'Wiederherstellen':'Archivieren',archived?'archive-arrow-up':'archive',archived?'restore':'archive',id,!this.canChangeRoll('archive'))}${this.viewLink('history','Bestandsverlauf','history',{roll:id})}${this.button('NFC-Schreiben bestätigen','label-nfc-confirm',id,locked)}${this.button('NFC-Bestätigung zurücksetzen','label-reset',id,locked)}</div>`);
+    const properties=this.rollFilamentProperties(id);
+    if(properties)box.querySelector('.sheet-body p').insertAdjacentHTML('afterend',properties);
     this.bindActions(box);
   }
   customerDetails(id) {
@@ -846,6 +1762,7 @@ class QuackInventoryCard extends HTMLElement {
     const box=this.sheet(c.name,`<p>${e(c.contact_name)}<br>${e(c.email)}<br>${e(c.phone)}</p><p>${e(c.notes)}</p><div class="detail-actions">${this.button('Auftrag für diesen Kunden anlegen','customer-new-order',id,locked||c.archived)}${this.button('Kunde bearbeiten','edit-customer',id,locked||c.archived)}${this.button('Kosten des Kunden','cost-customer',id)}${this.button(c.archived?'Kunde wiederherstellen':'Kunde archivieren','archive-customer',id,locked)}${this.viewLink('orders','Aufträge dieses Kunden','clipboard-list-outline',{customer:id})}</div><h3>Aufträge (${orders.length})</h3>${this.table(['Auftrag','Status','Öffnen'],orders.map(o=>`<tr><td>${e(o.title)}<small>${e(o.order_number)}</small></td><td>${this.orderStatus(o)}</td><td>${this.button('Auftrag öffnen','cost-order',o.id)}</td></tr>`))}`);this.bindActions(box);
   }
   recordEditor(action,id) {
+    if(action==='new-order')return this.quickOrderEditor();
     const d=this.data,e=escapeHtml,kind=action.includes('customer')?'customer':'order',rows=kind==='customer'?d.customers:d.orders,r=rows.find(v=>v.id===id)||{},revision=d.revision,requestKey=newRequestId();
     if(!d.can_edit||this.online===false)throw Error('Bestand ist schreibgeschützt');
     if(action.startsWith('archive')){this.editor(r.archived?'Wiederherstellen':'Archivieren',`<p>${e(r.name||r.title)}</p><p>Verlauf und gespeicherte Rechnungen bleiben erhalten.</p>`,()=>this.action(kind,{uuid:id,archive:!r.archived,revision,request_key:requestKey}));return;}
@@ -853,88 +1770,187 @@ class QuackInventoryCard extends HTMLElement {
     let fields='';
     if(kind==='customer')for(const [name,label] of [['name','Name'],['contact_name','Kontaktperson'],['email','E-Mail'],['phone','Telefon'],['notes','Notizen']])fields+=this.field(name,label,r[name]||'','text',name==='name');
     else {
-      const selected=r.customer_id||this.newOrderCustomer||'';this.newOrderCustomer=null;
-      fields=`<label>Kunde<select name="customer_id" required>${this.options([['','Kunde auswählen'],...d.customers.filter(c=>!c.archived||c.id===r.customer_id).map(c=>[c.id,c.name]),...(!id?[['__new__','ï¼‹ Neuen Kunden anlegen']]:[])],selected)}</select></label>${!id?'<label data-inline-customer hidden>Neuer Kundenname<input name="new_customer_name" placeholder="Name des neuen Kunden"></label>':''}`;
-      fields+=this.field('title','Auftrag / Titel',r.title||'','text',true)+this.field('order_number','Auftragsnummer',r.order_number||'')+this.field('notes','Notizen',r.notes||'');
-      fields+=`<label>Status<select name="status">${this.options(['draft','active','completed','cancelled'].map(s=>[s,this.label(s)]),r.status||'active')}</select></label><details><summary>Preise & Abrechnung</summary>`;
+      fields=`<label>Kunde<select name="customer_id" required>${this.options(d.customers.filter(c=>!c.archived||c.id===r.customer_id).map(c=>[c.id,c.name]),r.customer_id)}</select></label>`;
+      fields+=this.field('title','Auftragstitel',r.title||'','text',true);
+      fields+='<details><summary>Preise & Abrechnung</summary>';
       for(const [n,l] of [['quoted_price_micros','Angebot (EUR)'],['invoice_amount_micros','Erfasster Rechnungsbetrag (EUR)'],['design_hourly_rate_micros','Konstruktion (EUR/Stunde)'],['other_cost_micros','Sonstige Kosten gesamt inkl. Positionen (EUR)']])fields+=this.field(n,l,r[n]==null?(n==='design_hourly_rate_micros'?'45':n==='other_cost_micros'?'0':''):r[n]/1e6,'number');
       fields+=this.field('design_time_seconds','Konstruktionszeit (Minuten)',(r.design_time_seconds||0)/60,'number')+this.field('discount_basis_points','Rabatt (%)',(r.discount_basis_points||0)/100,'number');
       for(const n of ['material','electricity','machine_wear','maintenance','repair_reserve','design','other'])fields+=`<label><input type="checkbox" name="bill_${n}" ${r['bill_'+n]!==0?'checked':''}> ${e(this.label(n))} berechnen</label>`;
       fields+='</details>';
     }
-    let customerRequest=null,createdCustomer=null,pendingOrder=null;
-    const overlay=this.editor(id?(kind==='customer'?'Kunde bearbeiten':'Auftrag bearbeiten'):(kind==='customer'?'Neuer Kunde':'Neuer Auftrag'),fields,async form=>{
+    this.editor(kind==='order'?'Auftrag bearbeiten':id?'Kunde bearbeiten':'Neuer Kunde',fields,async form=>{
       const data={revision,request_key:requestKey};if(id)data.uuid=id;
-      for(const [n,v] of form.entries())if(n!=='new_customer_name')data[n]=String(v);
+      for(const [n,v] of form.entries())data[n]=String(v);
       if(kind==='order'){
         if(!String(form.get('title')||'').trim())throw Error('Auftragstitel eingeben');
-        for(const name of ['title','order_number','notes'])if(String(form.get(name)||'').length>(name==='notes'?4000:256))throw Error('Eingabe für '+name+' ist zu lang');
+        if(String(form.get('title')).length>256)throw Error('Der Auftragstitel ist zu lang.');
         const minutes=String(form.get('design_time_seconds')||'0').replace(',','.'),discount=String(form.get('discount_basis_points')||'0').replace(',','.');
         if(!/^\d+(\.\d+)?$/.test(minutes)||Number(minutes)*60>1e12)throw Error('Gültige nichtnegative Konstruktionszeit eingeben');
         if(!/^\d+(\.\d+)?$/.test(discount)||Number(discount)>100)throw Error('Rabatt zwischen 0 und 100 Prozent eingeben');
         for(const n of ['quoted_price_micros','invoice_amount_micros','design_hourly_rate_micros','other_cost_micros']){const value=String(form.get(n)||'').trim().replace(',','.');if(value&&!/^\d+(\.\d{1,6})?$/.test(value))throw Error('Gültigen positiven Betrag eingeben');data[n]=value===''?(n.includes('price')||n.includes('invoice')?null:0):Math.round(Number(value)*1e6);}
         data.design_time_seconds=Math.round(Number(minutes)*60);data.discount_basis_points=Math.round(Number(discount)*100);
         for(const n of ['material','electricity','machine_wear','maintenance','repair_reserve','design','other'])data['bill_'+n]=form.has('bill_'+n);
-        if(data.customer_id==='__new__'){
-          const name=String(form.get('new_customer_name')||'').trim();if(!name)throw Error('Namen des neuen Kunden eingeben');if(name.length>256)throw Error('Kundenname ist zu lang');
-          if(customerRequest&&customerRequest.name!==name)throw Error('Zuerst den offenen Speichervorgang mit unverändertem Kundennamen wiederholen');
-          customerRequest ||= {name,revision,request_key:newRequestId()};
-          if(!createdCustomer)createdCustomer=await this.action('customer',customerRequest);
-          data.customer_id=createdCustomer.uuid;data.revision=createdCustomer.revision;
-        }else if(createdCustomer)throw Error('Der Kunde wurde bereits angelegt. Den offenen Auftrag zuerst unverändert speichern.');
         if(!data.customer_id)throw Error('Kunde auswählen');
-        if(pendingOrder&&JSON.stringify(pendingOrder)!==JSON.stringify(data))throw Error('Speicherantwort unklar: Den offenen Vorgang unverändert wiederholen.');
-        pendingOrder ||= data;
       }
-      try{return await this.action(kind,pendingOrder||data);}
-      catch(error){const status=error.status||error.status_code||error.statusCode;if([400,403,409,422].includes(status))pendingOrder=null;throw error;}
+      return this.action(kind,data);
     });
-    if(kind==='order'&&!id&&overlay){const select=overlay.querySelector('[name=customer_id]'),inline=overlay.querySelector('[data-inline-customer]');if(select&&inline)select.onchange=()=>{inline.hidden=select.value!=='__new__';inline.querySelector('input').required=!inline.hidden;};}
+  }
+  continuousView() {return ['rolls','orders','prints','customers','history'].includes(this.view);}
+  resetListPosition(state) {
+    state.visible=50;
+    state.resetScroll=true;
+    this.listObserver?.disconnect();
+  }
+  bindContinuousList(state, total, position) {
+    const viewport=this.shadowRoot.querySelector('[data-continuous-list]');
+    if(!viewport)return;
+    const reset=state.resetScroll;
+    delete state.resetScroll;
+    if(position&&!reset){viewport.scrollTop=position.top;viewport.scrollLeft=position.left;}
+    const sentinel=this.shadowRoot.querySelector('[data-list-sentinel]');
+    if(!sentinel||typeof IntersectionObserver!=='function')return;
+    const extend=()=>{
+      if(this.shadowRoot.querySelector('[data-list-sentinel]')!==sentinel)return;
+      this.listObserver.disconnect();
+      const start=state.visible||50, end=Math.min(total,start+50);
+      const selector=this.view==='rolls'?'.roll-list':'tbody';
+      const list=viewport.querySelector(selector);
+      if(!list||start>=end)return;
+      const fragment=document.createElement('template');
+      const rows=this.workspaceRows().slice(start,end);
+      fragment.innerHTML=this.renderWorkspaceList(rows,!this.data?.can_edit||this.online===false);
+      const added=fragment.content.querySelector(selector);
+      this.bindActions(added);
+      const expanded=this.expandedRolls??=new Set();
+      added.querySelectorAll('[data-roll]').forEach(row=>row.ontoggle=()=>{
+        if(row.open)expanded.add(row.dataset.roll);else expanded.delete(row.dataset.roll);
+      });
+      list.append(...added.children);
+      state.visible=end;
+      if(end<total)this.listObserver.observe(sentinel);
+      else sentinel.remove();
+    };
+    viewport.onscroll=()=>{
+      if(viewport.scrollHeight-viewport.clientHeight-viewport.scrollTop<180)extend();
+    };
+    this.listObserver=new IntersectionObserver(entries=>{
+      if(entries.some(entry=>entry.target===sentinel&&entry.isIntersecting))extend();
+    },{root:viewport,rootMargin:'0px 0px 180px 0px'});
+    this.listObserver.observe(sentinel);
+  }
+  renderWorkspaceList(page,locked) {
+    const d=this.data,e=escapeHtml;
+    const intents=this.view==='orders'?this.orderStatusIntents():{};
+    if(this.view==='rolls')return '<div class="roll-list-head"><span>Rolle</span><span>Bestand / Slot</span></div>'+this.rollCards(page,locked);
+    if(this.view==='orders')return this.listTable([['Auftrag','name'],['Kunde','customer'],['Status','status'],['Angebot','quote'],['Berechnet (netto)','net'],['Aktionen','']],page.map(o=>{const intent=intents[o.id];const cost=this.accounting?.revision===d.revision?this.accounting.orders?.find(c=>c.uuid===o.id):null;return [`<b>${e(o.title)}</b><small>${e(o.order_number||'')}${o.archived?' · Archiviert':''}</small>${o.due_date?`<small>Fällig am ${this.orderDateLabel(o.due_date)}</small>`:''}`,e(d.customers?.find(c=>c.id===o.customer_id)?.name||'Unbekannter Kunde'),`${this.orderStatus(o)}${intent?`<small role="status">${e(intent.problem||'Statusänderung wartet')}</small>`:''}`,o.quoted_price_micros==null?'<span class="muted">Fehlt</span>':this.money(o.quoted_price_micros,o.currency),cost?this.costAmount(cost,'calculated_invoice_micros'):`<span class="muted">${e(this.accountingError||'Wird geladen …')}</span>`,this.button('Auftrag öffnen','cost-order',o.id)+this.button('Auftragsstatus ändern','edit-order-status',o.id,locked||o.archived)];}));
+    if(this.view==='customers')return this.listTable([['Kunde','name'],['Kontakt',''],['Offene Aufträge',''],['Aktionen','']],page.map(c=>[`<b>${e(c.name)}</b>${c.archived?'<small>Archiviert</small>':''}`,`${e(c.contact_name||'—')}<small>${e(c.email)} ${e(c.phone)}</small>`,String((d.orders||[]).filter(o=>o.customer_id===c.id&&!o.archived&&['active','draft'].includes(o.status)).length),`${this.button('Kundendetails','customer-details',c.id)}${this.button('Auftrag für diesen Kunden anlegen','customer-new-order',c.id,locked||c.archived)}`]));
+    if(this.view==='prints')return this.listTable([['Druck','name'],['Zeit','date'],['Status','status'],['Verbrauch','available'],['Auftrag / Kunde','customer'],['Aktionen','']],page.map(j=>{const o=d.orders?.find(o=>o.id===j.customer_order_uuid);return [`<b>${e(j.name)}</b><small>${e(this.label(j.source))}</small>`,e(j.created_at?new Date(j.created_at).toLocaleString('de-DE'):'—'),`<span class="badge">${e(this.label(j.state))}</span>${j.status_manually_set?'<small>Manuell korrigiert</small>':''}${this.preheatSummary(j.uuid)}`,j.settlement?`${this.grams(Object.values(j.settlement.consumption||{}).reduce((a,b)=>a+b,0))} g<small>${e(this.label(j.settlement.quality))}${j.settlement.estimation?' · automatisch':''}${j.settlement.corrected?' · korrigiert':''}</small>`:'<span class="muted">Unbekannt / offen</span>',`${e(o?.title||'Ohne Auftrag')}<small>${e(d.customers?.find(c=>c.id===o?.customer_id)?.name||'')}</small>`,`${this.button('Auftrag ändern','assign-order',j.uuid,locked||o?.archived)}${this.button('Druckkosten','cost-job',j.uuid)}${this.button('Status ändern','edit-print-status',j.uuid,locked)}${j.source==='quack_provider'&&!j.settlement?this.button('Verbrauch abschließen','set-print-status',j.uuid,locked):''}${j.settlement&&Object.keys(j.settlement.consumption||{}).length&&j.source==='quack_provider'?this.button('Verbrauch korrigieren','correct-consumption',j.uuid,locked):''}${j.can_discard_provider?this.button('Übertragung abgebrochen – Druck nicht gestartet','discard-provider',j.uuid,locked):''}${j.stockless_attempt&&j.state==='reserved'&&!j.settlement?this.button('Nicht gestarteten Druck freigeben','release-stockless',j.uuid,locked):''}${j.can_reconcile_provider?this.button('Verbrauch prüfen','reconcile-provider',j.uuid,locked):(j.inventory_state||j.state)==='needs_review'&&(j.source==='printer_observation'||(j.stockless_attempt&&['finish','failed'].includes(j.observed_outcome)))?this.button('Verbrauch prüfen','reconcile',j.uuid,locked):''}`];}));
+    if(this.view==='history')return this.listTable([['Zeit','date'],['Rolle','name'],['Änderung','amount'],['Grund / Druck','']],page.map(r=>[e(new Date(r.created_at).toLocaleString('de-DE')),e(rollDisplayName(this.roll(r.spool_id))||r.spool_id),this.grams(r.delta_mg)+' g',`${e(this.label(r.event_type))}<small>${e(r.note)} · ${e(r.job_id)}</small>`]));
+    return '';
   }
   render() {
+    this.listObserver?.disconnect();
+    const viewport=this.shadowRoot.querySelector('[data-continuous-list]');
+    const position=viewport&&!this.previousListView?{top:viewport.scrollTop,left:viewport.scrollLeft}:null;
+    delete this.previousListView;
     const prior=this.shadowRoot.querySelector('.search'),selection=prior&&this.shadowRoot.activeElement===prior?[prior.selectionStart,prior.selectionEnd,prior.selectionDirection]:null;
     const focused=this.shadowRoot.activeElement,focusFilter=focused?.dataset?.filter,filterSelection=focusFilter&&focused.setSelectionRange?[focused.selectionStart,focused.selectionEnd]:null;
     const scan=this.shadowRoot.querySelector('#scan'),slot=this.shadowRoot.querySelector('#slot');if(scan)this.scanText=scan.value;if(slot)this.slotChoice=slot.value;
     const d=this.data,e=escapeHtml,s=this.workspaceState(),locked=!d?.can_edit||this.online===false;
     const priorFilters=this.shadowRoot.querySelector('.filters');if(priorFilters)s.filtersOpen=priorFilters.open;
     for(const [selector,key] of [['.tools','toolsOpen'],['.scan-tools','scanOpen']]){const prior=this.shadowRoot.querySelector(selector);if(prior)s[key]=prior.open;}
-    const views={rolls:'Rollen',slots:'Drucker & Slots',orders:'Aufträge',prints:'Drucke',customers:'Kunden',history:'Bestandsverlauf',sync:'Synchronisierung',costs:'Kostenübersicht'};
+    const views={rolls:'Rollen',slots:'Drucker & Slots',orders:'Aufträge',prints:'Drucke',customers:'Kunden',history:'Bestandsverlauf',sync:'Synchronisierung',costs:'Kostenübersicht',consumption:'Verbrauch'};
+    const continuous=this.continuousView();let listTotal=0;
     const titles=views[this.view]||'Rollen';let content='<p>Verbindung zum Materialbestand wird aufgebaut …</p>',top='',paging='';
-    if(d){
+    if(this.view==='consumption')content=this.renderConsumption();
+    else if(!d&&this.view==='rolls'&&this.online!==false){
+      content='<div class="continuous-list" aria-busy="true"><div class="roll-list-head"><span>Rolle</span><span>Bestand / Slot</span></div><p><span class="workspace-skeleton"></span></p></div>';
+    }
+    else if(!d&&WORKSPACE_COLUMNS[this.view]){
+      const columns=WORKSPACE_COLUMNS[this.view];
+      const placeholder=this.online===false?'Daten derzeit nicht erreichbar':'<span class="workspace-skeleton"></span>';
+      content='<div class="continuous-list">'+this.listTable(columns,[columns.map((_,i)=>this.online===false&&i!==0?'':placeholder)])+'</div>';
+    }else if(!d&&this.online!==false){
+      content='<p aria-busy="true" aria-label="Daten werden geladen"><span class="workspace-skeleton"></span></p>';
+    }else if(d){
       this.rememberWorkspace();
       if(!this.appliedRoute){const url=new URL(location.href);for(const key of ['customer','order','roll'])if(url.searchParams.has(key))s.filters[key]=url.searchParams.get(key);this.appliedRoute=true;}
-      const rows=this.workspaceRows(),total=rows.length;const pages=Math.max(1,Math.ceil(total/s.size));s.page=Math.min(Math.max(1,s.page),pages);const page=rows.slice((s.page-1)*s.size,s.page*s.size);
-      if(!['slots','sync','costs'].includes(this.view))paging=`<div class="pagination"><span>${total} Treffer · Seite ${s.page} von ${pages}</span><div>${this.button('Vorherige Seite','prev-page','',s.page===1)}${this.button('Nächste Seite','next-page','',s.page===pages)}</div></div>`;
-      if(this.view==='rolls'){
+      const rows=this.workspaceRows(),total=rows.length;listTotal=total;
+      const pages=Math.max(1,Math.ceil(total/s.size));s.page=Math.min(Math.max(1,s.page),pages);
+      const visible=typeof IntersectionObserver==='function'?(s.visible||50):total;
+      const page=continuous?rows.slice(0,visible):rows.slice((s.page-1)*s.size,s.page*s.size);
+      if(!continuous&&!['slots','sync','costs'].includes(this.view))paging=`<div class="pagination"><span>${total} Treffer · Seite ${s.page} von ${pages}</span><div>${this.button('Vorherige Seite','prev-page','',s.page===1)}${this.button('Nächste Seite','next-page','',s.page===pages)}</div></div>`;
+      if(continuous){
+        content=this.renderWorkspaceList(page,locked);
+        if(this.view==='rolls'){
         top=this.button('Neue Rolle','new-roll','',!this.canCreateRoll());
-        content=this.rollCards(page,locked);
-      }else if(this.view==='orders'){
-        top=this.button('Neuer Auftrag','new-order','',locked);
-        content=this.listTable([['Auftrag','name'],['Kunde','customer'],['Status','status'],['Angebot','quote'],['Berechnet (netto)','net'],['Aktionen','']],page.map(o=>{const cost=this.accounting?.revision===d.revision?this.accounting.orders?.find(c=>c.uuid===o.id):null;return [`<b>${e(o.title)}</b><small>${e(o.order_number||'')}${o.archived?' · Archiviert':''}</small>`,e(d.customers?.find(c=>c.id===o.customer_id)?.name||'Unbekannter Kunde'),`${this.orderStatus(o)}`,o.quoted_price_micros==null?'<span class="muted">Fehlt</span>':this.money(o.quoted_price_micros,o.currency),cost?this.costAmount(cost,'calculated_invoice_micros'):'<span class="muted">Wird geladen …</span>',this.button('Auftrag öffnen','cost-order',o.id)];}));
-      }else if(this.view==='customers'){
-        top=this.button('Neuer Kunde','new-customer','',locked);content=this.listTable([['Kunde','name'],['Kontakt',''],['Offene Aufträge',''],['Aktionen','']],page.map(c=>[`<b>${e(c.name)}</b>${c.archived?'<small>Archiviert</small>':''}`,`${e(c.contact_name||'—')}<small>${e(c.email)} ${e(c.phone)}</small>`,String((d.orders||[]).filter(o=>o.customer_id===c.id&&!o.archived&&['active','draft'].includes(o.status)).length),`${this.button('Kundendetails','customer-details',c.id)}${this.button('Auftrag für diesen Kunden anlegen','customer-new-order',c.id,locked||c.archived)}`]));
-      }else if(this.view==='prints'){
-        content=this.listTable([['Druck','name'],['Zeit','date'],['Status','status'],['Verbrauch','available'],['Auftrag / Kunde','customer'],['Aktionen','']],page.map(j=>{const o=d.orders?.find(o=>o.id===j.customer_order_uuid);return [`<b>${e(j.name)}</b><small>${e(this.label(j.source))}</small>`,e(j.created_at?new Date(j.created_at).toLocaleString('de-DE'):'—'),`<span class="badge">${e(this.label(j.state))}</span>${j.status_manually_set?'<small>Manuell korrigiert</small>':''}${this.preheatSummary(j.uuid)}`,j.settlement?`${this.grams(Object.values(j.settlement.consumption||{}).reduce((a,b)=>a+b,0))} g<small>${e(this.label(j.settlement.quality))}${j.settlement.estimation?' · automatisch':''}${j.settlement.corrected?' · korrigiert':''}</small>`:'<span class="muted">Unbekannt / offen</span>',`${e(o?.title||'Ohne Auftrag')}<small>${e(d.customers?.find(c=>c.id===o?.customer_id)?.name||'')}</small>`,`${this.button('Auftrag ändern','assign-order',j.uuid,locked||o?.archived)}${this.button('Druckkosten','cost-job',j.uuid)}${this.button('Status ändern','edit-print-status',j.uuid,locked)}${j.source==='quack_provider'&&!j.settlement?this.button('Verbrauch abschließen','set-print-status',j.uuid,locked):''}${j.settlement&&Object.keys(j.settlement.consumption||{}).length&&j.source==='quack_provider'?this.button('Verbrauch korrigieren','correct-consumption',j.uuid,locked):''}${j.can_discard_provider?this.button('Übertragung abgebrochen – Druck nicht gestartet','discard-provider',j.uuid,locked):''}${j.stockless_attempt&&j.state==='reserved'&&!j.settlement?this.button('Nicht gestarteten Druck freigeben','release-stockless',j.uuid,locked):''}${j.can_reconcile_provider?this.button('Verbrauch prüfen','reconcile-provider',j.uuid,locked):(j.inventory_state||j.state)==='needs_review'&&(j.source==='printer_observation'||(j.stockless_attempt&&['finish','failed'].includes(j.observed_outcome)))?this.button('Verbrauch prüfen','reconcile',j.uuid,locked):''}`];}));
-      }else if(this.view==='history'){
-        content=this.listTable([['Zeit','date'],['Rolle','name'],['Änderung','amount'],['Grund / Druck','']],page.map(r=>[e(new Date(r.created_at).toLocaleString('de-DE')),e(rollDisplayName(this.roll(r.spool_id))||r.spool_id),this.grams(r.delta_mg)+' g',`${e(this.label(r.event_type))}<small>${e(r.note)} · ${e(r.job_id)}</small>`]));
+        if(this._hass?.user?.is_admin&&d.can_edit)top+=this.rollButton('Eigenschaften verwalten','tag-outline','filament-property-catalog','');
+        }else if(this.view==='orders'){
+          const openOrders=(d.orders||[]).filter(order=>!order.archived&&['draft','active'].includes(order.status)).length;
+        top=this.button('Neuer Auftrag','new-order','',locked)+this.button('Erinnerungsplan für offene Aufträge','order-reminder-settings','',locked)+`<span>${openOrders===1?'1 offener Auftrag':`${openOrders} offene Aufträge`}</span>`;
+        }else if(this.view==='customers'){
+        top=this.button('Neuer Kunde','new-customer','',locked);
+        }
       }else if(this.view==='slots'){
         const linked=this.scanText??new URL(location.href).searchParams.get('spool')??'';
-        content=`<div class="slot-grid">${(d.slots||[]).map(slot=>{const r=this.roll(slot.spool_uuid);return `<section class="slot-card"><h3>${e(slot.id)}</h3>${this.slotRollSummary(r)}<small>Materialprofil: ${e(r?materialProfileLabel(r):'—')}</small><small>Druckerersatz: ${e(r?.bambu_material||'Nicht konfiguriert')}</small>${this.button('Rolle für '+slot.id+' auswählen','slot-pick',slot.id,locked)}${this.button('Zuordnung für '+slot.id+' aufheben','clear',slot.id,locked||!r)}${r?this.button('Rollendetails','roll-details',r.uuid):''}</section>`;}).join('')}</div><details class="scan-tools"><summary><ha-icon icon="mdi:qrcode-scan" aria-hidden="true"></ha-icon> QR / NFC & Handy</summary><p>QR-Code scannen oder Rollen-UUID einfügen. Die Zuordnung wird erst nach Prüfung gespeichert.</p><label>Rollen-UUID oder QR-Link<input id="scan" value="${e(linked)}" placeholder="UUID oder QR-Link"></label><label>Slot<select id="slot" aria-label="Slot"><option value="" ${!this.slotChoice?'selected':''}>Slot auswählen</option>${(d.slots||[]).map(s=>`<option ${s.id===this.slotChoice?'selected':''}>${e(s.id)}</option>`).join('')}</select></label>${this.button('Zuordnung prüfen','scan','',locked)}<p>NFC-Scans werden deinem Konto zugeordnet. Ohne festes Gerät sind Mehrfachanzeigen möglich.</p>${this.button('NFC-Standardgerät','nfc-settings','',locked||!window.QuackNfc?.request)}${this.button('Dieses Handy verknüpfen','nfc-link','',locked||!this._hass?.auth?.external||!window.QuackNfc?.request)}${this.button('Handyverknüpfung aufheben','nfc-unlink','',locked||!this._hass?.auth?.external||!window.QuackNfc?.request)}</details>`;
+        content=`<div class="slot-grid">${(d.slots||[]).map(slot=>{const r=this.roll(slot.spool_uuid);return `<section class="slot-card"><h3>${e(slot.id)}</h3>${this.slotAssignmentStatus(slot.id)}${this.slotRollSummary(r)}<small>Materialprofil: ${e(r?materialProfileLabel(r):'—')}</small><small>Druckerersatz: ${e(r?.bambu_material||'Nicht konfiguriert')}</small>${this.button('Rolle für '+slot.id+' auswählen','slot-pick',slot.id,locked)}${this.button('Zuordnung für '+slot.id+' aufheben','clear',slot.id,locked||!r)}${r?this.button('Rollendetails','roll-details',r.uuid):''}</section>`;}).join('')}</div><details class="scan-tools"><summary><ha-icon icon="mdi:qrcode-scan" aria-hidden="true"></ha-icon> QR / NFC & Handy</summary><p>QR-Code scannen oder Rollen-UUID einfügen. Die Zuordnung wird erst nach Prüfung gespeichert.</p><label>Rollen-UUID oder QR-Link<input id="scan" value="${e(linked)}" placeholder="UUID oder QR-Link"></label><label>Slot<select id="slot" aria-label="Slot"><option value="" ${!this.slotChoice?'selected':''}>Slot auswählen</option>${(d.slots||[]).map(s=>`<option ${s.id===this.slotChoice?'selected':''}>${e(s.id)}</option>`).join('')}</select></label>${this.button('Zuordnung prüfen','scan','',locked)}<p>NFC-Scans werden deinem Konto zugeordnet. Ohne festes Gerät sind Mehrfachanzeigen möglich.</p>${this.button('NFC-Standardgerät','nfc-settings','',locked||!window.QuackNfc?.request)}${this.button('Dieses Handy verknüpfen','nfc-link','',locked||!this._hass?.auth?.external||!window.QuackNfc?.request)}${this.button('Handyverknüpfung aufheben','nfc-unlink','',locked||!this._hass?.auth?.external||!window.QuackNfc?.request)}</details>`;
       }else if(this.view==='costs'){
         content='<p>Kosten und Rechnungen öffnen direkt am Auftrag.</p>'+this.listTable([['Auftrag',''],['Öffnen','']],(d.orders||[]).map(o=>[e(o.title),this.button('Auftrag öffnen','cost-order',o.id)]));
       }else{
         content=`<p>Bestandsführung: Home Assistant · Revision ${e(d.revision)}</p><p>${d.spools?.length||0} Rollen · ${d.customers?.length||0} Kunden · ${d.orders?.length||0} Aufträge · ${d.jobs?.length||0} Drucke</p><p>Letzte Quack-Übertragung: ${e(d.last_quack_sync||'Noch keine Verbindung')}</p><p>Rollen mit Standardauswahl: ${(d.spools||[]).filter(r=>!r.material_preset).length}</p><p>Bestandsbeobachter: ${e(d.observer_status||'Nicht konfiguriert')}</p><p>Import: ${e(d.import_source?.imported_at||'Keiner')}</p><p class="note">Materialprofile werden nur bei ausdrücklicher Synchronisierung übertragen. Bei unterbrochener Verbindung sind Änderungen gesperrt.</p>${this.button('Wiederherstellungsdaten exportieren','export-recovery','',locked)}<p class="note">Enthält Bestand, Materialprofile und bestätigte Vorgänge ohne Zugangsdaten. Export privat aufbewahren.</p>`;
       }
+      if(continuous){
+        const more=page.length<total;
+        paging='<p class="list-count" role="status">'+total+' Treffer</p>';
+        content='<div class="continuous-list" data-continuous-list tabindex="0" role="region" aria-label="'+
+          e(titles)+'">'+content+(more?'<div class="list-sentinel" data-list-sentinel aria-hidden="true"></div>':'')+'</div>';
+      }
       const linked=new URL(location.href).searchParams.get('spool');if(linked&&this.view==='rolls'&&!this.rememberedFilamentCheck()){let r;try{r=this.roll(decodeSpool(linked));}catch(_){}content=`<div class="notice">${r?e(rollDisplayName(r))+' · '+e(this.label(r.status)):'Unbekannte Rollen-UUID'} ${r?this.button('Slot auswählen','select-slot',r.uuid,locked||r.status==='archived'||r.remaining_mg===0):''}</div>`+content;}
     }
     if(d?.restart_reviews?.length)content=`<section class="notice" role="status"><b>Druckprüfung nach HA-Neustart</b><p>Zuordnung oder Verbrauch ist noch offen.</p>${d.restart_reviews.map(review=>`<div>${e(review.name)} ${this.button('Druck nach HA-Neustart prüfen','restart-review',review.job_uuid,locked)}</div>`).join('')}</section>`+content;
-    this.shadowRoot.innerHTML=`<style>${WORKSPACE_CSS}.slot-card{min-width:0}.slot-card h3{margin:0 0 14px}.slot-roll-summary{display:grid;grid-template-columns:56px minmax(0,1fr);gap:12px;margin-bottom:14px;align-items:center}.slot-roll-summary .roll-product{white-space:normal;overflow-wrap:anywhere}.slot-color{font-size:11px;color:var(--secondary-text-color,#b0bbc6);overflow-wrap:anywhere}.slot-empty{min-height:102px}.slot-card>small{display:block;overflow-wrap:anywhere;margin-bottom:6px}.slot-card>button{margin-top:8px}.permission-list{list-style:none;padding:0}.permission-list li{padding:10px 0;border-top:1px solid var(--divider-color)}.permission-list li p{margin:4px 0}.header-actions{flex-wrap:wrap}</style><article><header class="workspace-header"><div><small>Material & Aufträge</small><h1>${e(titles)}</h1></div><div class="header-actions">${top}${this.canManageAms()?'<button type="button" class="roll-action" style="width:auto;padding:0 10px" data-action="ams-management"><ha-icon icon="mdi:tray-full" aria-hidden="true"></ha-icon> AMS verwalten</button>':''}${d?.can_manage_roll_permissions===true&&this.online!==false?'<button type="button" class="roll-action" style="width:auto;padding:0 10px" data-action="roll-permissions"><ha-icon icon="mdi:shield-account-outline" aria-hidden="true"></ha-icon> Berechtigungen</button>':''}${this.button('Aktualisieren','refresh')}<details class="tools"><summary title="Werkzeuge" aria-label="Werkzeuge"><ha-icon icon="mdi:dots-vertical" aria-hidden="true"></ha-icon></summary><div>${this.viewLink('history','Bestandsverlauf','history')}${this.viewLink('sync','Synchronisierung','sync')}${this.view!=='rolls'?this.viewLink('rolls','Rollen','package-variant'):''}</div></details></div></header><div class="status" role="status">${e(this.message)}</div>${!['slots','sync','costs'].includes(this.view)?this.toolbar():''}${content}${paging}</article>`;
-    const search=this.shadowRoot.querySelector('.search');if(search){search.oninput=ev=>{this.query=ev.target.value;s.page=1;this.render();};if(selection){search.focus({preventScroll:true});search.setSelectionRange(...selection);}}
-    this.shadowRoot.querySelectorAll('[data-filter]').forEach(input=>{const change=()=>{s.filters[input.dataset.filter]=input.value;s.page=1;this.render();};input.onchange=change;if(['min','max','from','to'].includes(input.dataset.filter))input.oninput=change;});
+    this.shadowRoot.innerHTML=`<style>${WORKSPACE_CSS}${ORDER_INTAKE_CSS}${WORKSPACE_ASYNC_CSS}${CONSUMPTION_BASE_CSS}
+        .continuous-list{max-block-size:clamp(16rem,60dvh,52rem);overflow:auto;overflow-anchor:none;scrollbar-gutter:stable;border:1px solid var(--workspace-border);border-radius:var(--ha-card-border-radius,12px)}
+        .continuous-list .workspace-table{margin-top:0;overflow:visible}
+        .continuous-list table{display:table;border-collapse:separate;border-spacing:0;min-width:40rem}
+        .continuous-list thead{display:table-header-group}
+        .continuous-list tbody{display:table-row-group}
+        .continuous-list tr{display:table-row;padding:0}
+        .continuous-list td,.continuous-list th{display:table-cell;padding:8px 10px}
+        .continuous-list td{border-bottom:1px solid var(--workspace-border)}
+        .continuous-list td:before{display:none;content:none}
+        .continuous-list th,.roll-list-head{position:sticky;top:0;z-index:2;background:var(--workspace-panel);border-bottom:1px solid var(--workspace-border)}
+        .roll-list-head{display:flex;justify-content:space-between;gap:8px;padding:8px 12px;font-weight:600}
+        .continuous-list .roll-list{padding:6px;margin:0}
+        .slot-assign-status{margin:0 0 10px;color:var(--secondary-text-color);font-size:.875rem}
+        .slot-assign-status ha-icon{--mdc-icon-size:16px}
+        .slot-assign-error{color:var(--error-color,#ff9292)}
+        .list-sentinel{block-size:1px}
+        .nozzle-profiles{border-top:1px solid var(--workspace-border);margin-top:12px;padding:8px 0}
+        .nozzle-profiles summary{display:flex;align-items:center;gap:6px;min-height:44px;cursor:pointer;font-weight:600}
+        .nozzle-profiles summary:after{content:"+";margin-inline-start:auto}
+        .nozzle-profiles[open]>summary:after{content:"−"}
+        .nozzle-profile-row{display:flex;align-items:center;justify-content:space-between;gap:8px;border-block-start:1px solid var(--workspace-border);padding:8px 0}
+        .nozzle-profile-row>span:first-child{min-width:0;overflow-wrap:anywhere}
+        .nozzle-profile-row strong,.nozzle-profile-row small{display:block}
+        .nozzle-profile-row small{color:var(--secondary-text-color)}
+        .list-count{font-size:.875rem;color:var(--secondary-text-color);margin:8px 0}
+        .slot-card{min-width:0}.slot-card h3{margin:0 0 14px}.slot-roll-summary{display:grid;grid-template-columns:56px minmax(0,1fr);gap:12px;margin-bottom:14px;align-items:center}.slot-roll-summary .roll-product{white-space:normal;overflow-wrap:anywhere}.slot-color{font-size:11px;color:var(--secondary-text-color,#b0bbc6);overflow-wrap:anywhere}.slot-empty{min-height:102px}.slot-card>small{display:block;overflow-wrap:anywhere;margin-bottom:6px}.slot-card>button{margin-top:8px}.permission-list{list-style:none;padding:0}.permission-list li{padding:10px 0;border-top:1px solid var(--divider-color)}.permission-list li p{margin:4px 0}.header-actions{flex-wrap:wrap}</style><article><header class="workspace-header"><div><small>Material & Aufträge</small><h1>${e(titles)}</h1></div><div class="header-actions">${top}${this.canManageAms()?'<button type="button" class="roll-action" style="width:auto;padding:0 10px" data-action="ams-management"><ha-icon icon="mdi:tray-full" aria-hidden="true"></ha-icon> AMS verwalten</button>':''}${d?.can_manage_roll_permissions===true&&this.online!==false?'<button type="button" class="roll-action" style="width:auto;padding:0 10px" data-action="roll-permissions"><ha-icon icon="mdi:shield-account-outline" aria-hidden="true"></ha-icon> Berechtigungen</button>':''}${this.button('Aktualisieren','refresh')}<details class="tools"><summary title="Werkzeuge" aria-label="Werkzeuge"><ha-icon icon="mdi:dots-vertical" aria-hidden="true"></ha-icon></summary><div>${this.viewLink('history','Bestandsverlauf','history')}${this.viewLink('sync','Synchronisierung','sync')}${this.view!=='rolls'?this.viewLink('rolls','Rollen','package-variant'):''}</div></details></div></header><div class="status" role="status">${e(this.message)}</div>${!['slots','sync','costs','consumption'].includes(this.view)?this.toolbar():''}${content}${paging}</article>`;
+    if(this.view==='consumption'){
+      this.bindConsumptionFilters();
+      this.bindConsumptionPanel(this.shadowRoot.querySelector('[data-consumption-panel]'));
+    }
+    const search=this.shadowRoot.querySelector('.search');if(search){search.oninput=ev=>{this.query=ev.target.value;s.page=1;this.resetListPosition(s);this.render();};if(selection){search.focus({preventScroll:true});search.setSelectionRange(...selection);}}
+    this.shadowRoot.querySelectorAll('[data-filter]').forEach(input=>{const change=()=>{s.filters[input.dataset.filter]=input.value;s.page=1;this.resetListPosition(s);this.render();};input.onchange=change;if(['min','max','from','to'].includes(input.dataset.filter))input.oninput=change;});
     if(focusFilter){const input=this.shadowRoot.querySelector(`[data-filter="${focusFilter}"]`);input?.focus({preventScroll:true});if(filterSelection&&filterSelection[0]!=null)try{input.setSelectionRange(...filterSelection);}catch(_){}}
-    this.shadowRoot.querySelectorAll('[data-sort-key]').forEach(b=>b.onclick=()=>{s.direction=s.sort===b.dataset.sortKey&&s.direction==='asc'?'desc':'asc';s.sort=b.dataset.sortKey;s.page=1;this.render();});
-    const sort=this.shadowRoot.querySelector('[data-sort]');if(sort)sort.onchange=()=>{s.sort=sort.value;s.page=1;this.render();};const direction=this.shadowRoot.querySelector('[data-direction]');if(direction)direction.onchange=()=>{s.direction=direction.value;s.page=1;this.render();};const size=this.shadowRoot.querySelector('[data-size]');if(size)size.onchange=()=>{s.size=Number(size.value);s.page=1;this.render();};
+    this.shadowRoot.querySelectorAll('[data-sort-key]').forEach(b=>b.onclick=()=>{s.direction=s.sort===b.dataset.sortKey&&s.direction==='asc'?'desc':'asc';s.sort=b.dataset.sortKey;s.page=1;this.resetListPosition(s);this.render();});
+    const sort=this.shadowRoot.querySelector('[data-sort]');if(sort)sort.onchange=()=>{s.sort=sort.value;s.page=1;this.resetListPosition(s);this.render();};const direction=this.shadowRoot.querySelector('[data-direction]');if(direction)direction.onchange=()=>{s.direction=direction.value;s.page=1;this.resetListPosition(s);this.render();};const size=this.shadowRoot.querySelector('[data-size]');if(size)size.onchange=()=>{s.size=Number(size.value);s.page=1;this.render();};
     this.shadowRoot.querySelectorAll('[data-roll]').forEach(row=>{row.ontoggle=()=>{this.expandedRolls??=new Set();if(row.open)this.expandedRolls.add(row.dataset.roll);else this.expandedRolls.delete(row.dataset.roll);};});
+    this.shadowRoot.querySelectorAll('[data-nozzle-profiles]').forEach(row=>{row.ontoggle=()=>{
+      this.expandedNozzleProfiles??=new Set();
+      if(row.open)this.expandedNozzleProfiles.add(row.dataset.nozzleProfiles);
+      else this.expandedNozzleProfiles.delete(row.dataset.nozzleProfiles);
+    };});
+    if(continuous)this.bindContinuousList(s,listTotal,position);
     this.bindActions();window.QuackNfc?.controller?.attach(this);void window.QuackNfc?.controller?.deliver();if(typeof queueMicrotask==='function')queueMicrotask(()=>this.processQrIntent());
     for(const [selector,key] of [['.filters','filtersOpen'],['.tools','toolsOpen'],['.scan-tools','scanOpen']]){const panel=this.shadowRoot.querySelector(selector);if(panel){panel.open=!!s[key];panel.ontoggle=()=>{s[key]=panel.open;this.rememberWorkspace();};}}
   }
@@ -945,7 +1961,7 @@ class QuackInventoryCard extends HTMLElement {
     this.shadowRoot.querySelector('.editor')?.remove();
     const overlay=document.createElement('div'); overlay.className='editor';
     overlay.setAttribute('role','dialog');overlay.setAttribute('aria-modal','true');overlay.setAttribute('aria-label',title);
-    overlay.innerHTML=`<form class="sheet"><h2>${e(title)}</h2>${fields}<p class="form-error" role="alert"></p><button type="submit" class="roll-action" title="${e(options.submitLabel||'Speichern')}" aria-label="${e(options.submitLabel||'Speichern')}"><ha-icon icon="mdi:content-save-outline" aria-hidden="true"></ha-icon></button><button type="button" class="cancel roll-action" title="Abbrechen" aria-label="Abbrechen"><ha-icon icon="mdi:close" aria-hidden="true"></ha-icon></button></form>`;
+    overlay.innerHTML=`<form class="sheet"><h2>${e(title)}</h2>${fields}<p class="form-error" role="alert"></p><button type="submit" class="roll-action" title="${e(options.submitLabel||'Speichern')}" aria-label="${e(options.submitLabel||'Speichern')}"><ha-icon icon="mdi:content-save-outline" aria-hidden="true"></ha-icon>${options.showSubmitText?' Speichern':''}</button><button type="button" class="cancel roll-action" title="Abbrechen" aria-label="Abbrechen"><ha-icon icon="mdi:close" aria-hidden="true"></ha-icon></button></form>`;
     this.shadowRoot.append(overlay);
     const close=()=>{this.colorPicker?.close();this.editing=false;overlay.remove();this.render();};
     overlay.querySelector('.cancel').onclick=close;
@@ -967,6 +1983,13 @@ class QuackInventoryCard extends HTMLElement {
     const ident=new URL(location.href).searchParams.get('restart_review');
     if(!ident||this.restartIntentSeen===ident||!this.data?.restart_reviews?.some(r=>r.job_uuid===ident))return;
     this.restartIntentSeen=ident;await this.handle('restart-review',ident);
+  }
+  async processOrderIntent() {
+    if(this.view!=='orders')return;
+    const ident=new URL(location.href).searchParams.get('open_order');
+    if(!ident||this.orderIntentSeen===ident||!this.data?.orders?.some(order=>order.id===ident))return;
+    this.orderIntentSeen=ident;
+    await this.handle('cost-order',ident);
   }
   field(name,label,value='',type='text',required=false) { return `<label>${escapeHtml(label)}<input name="${escapeHtml(name)}" type="${type}" value="${escapeHtml(value)}" ${required?'required':''} ${type==='number'?'step="any"':''}></label>`; }
   options(items,selected) { return items.map(([id,name])=>`<option value="${escapeHtml(id)}" ${id===selected?'selected':''}>${escapeHtml(name)}</option>`).join(''); }
@@ -1009,8 +2032,9 @@ class QuackInventoryCard extends HTMLElement {
     select.value=initial;select.onchange=update;update();select.focus();
   }
   async handle(action,id) {
-    const d=this.data, e=escapeHtml, requestKey=newRequestId(), key=()=>requestKey, revision=d.revision;
+    const d=this.data||{}, e=escapeHtml, requestKey=newRequestId(), key=()=>requestKey, revision=d.revision;
     try {
+      if(action==='edit-order-status'){this.editOrderStatus(id);return;}
       if(action==='ams-management'){await this.showAmsManagement();return;}
       if(action==='roll-permissions'){await this.showRollPermissions();return;}
       if(action==='rainbow-edit'||action==='rainbow-remove'){this.showRainbowEditor(id,action==='rainbow-remove');return;}
@@ -1101,15 +2125,25 @@ class QuackInventoryCard extends HTMLElement {
       }
       if(['prev-page','next-page','reset-filters','refresh'].includes(action)) {
         const state=this.workspaceState();
-        if(action==='reset-filters'){state.filters={archive:'active'};this.query='';state.query='';state.page=1;}
+        if(action==='reset-filters'){state.filters={archive:'active'};this.query='';state.query='';state.page=1;this.resetListPosition(state);}
         else if(action==='prev-page')state.page=Math.max(1,state.page-1);
         else if(action==='next-page')state.page+=1;
         else {await this.refresh();return;}
         this.render();return;
       }
+      if(['profile-variant-add','profile-variant-edit','profile-variant-delete'].includes(action)){this.profileVariantEditor(action,id);return;}
       if(action==='roll-details'){this.rollDetails(id);return;}
+      if(action==='edit-filament-properties'){await this.editFilamentProperties(id);return;}
+      if(action==='filament-property-catalog'){await this.editFilamentCatalog();return;}
       if(action==='customer-details'){this.customerDetails(id);return;}
-      if(action==='customer-new-order'){this.newOrderCustomer=id;await this.handle('new-order','');return;}
+      if(action==='customer-new-order'){this.quickOrderEditor(id);return;}
+      if(action==='order-reminder-settings'){this.globalOrderReminderEditor();return;}
+      if(action==='edit-order-intake'){
+        const result=await this.api('accounting?order_uuid='+encodeURIComponent(id));
+        if(result.order.archived)throw Error('Vor dem Bearbeiten wiederherstellen');
+        this.quickOrderEditor('',result.order,result.intake);
+        return;
+      }
       if(action==='slot-pick'){
         if(!d.can_edit||this.online===false)throw Error('Bestand ist schreibgeschützt');
         if(d.printer_assignment?.enabled){if(!window.QuackSlots)throw Error('Rollenauswahl wird geladen');this.editing=true;window.QuackSlots.open(this._hass,{slot:id,onSaved:()=>this.refresh(),onClosed:()=>{this.editing=false;void this.refresh();}});}
@@ -1279,7 +2313,14 @@ class QuackInventoryCard extends HTMLElement {
       }
       if (action==='weigh') {
         if (!this.canChangeRoll('weigh')) throw Error('Bestand ist schreibgeschützt');
-        this.editor('Gewogenen Restbestand erfassen',this.field('grams','Restliches Filament (g), ohne Leerrollengewicht',this.roll(id).remaining_mg/1000,'text',true),f=>this.action('weigh',{spool_uuid:id,remaining_mg:gramsToMg(f.get('grams')),revision,request_key:key()}));return;
+        const roll=this.roll(id);
+        const stockRevision=roll.stock_revision;
+        let attempt;
+        this.editor('Gewogenen Restbestand erfassen',this.field('grams','Restliches Filament (g), ohne Leerrollengewicht',roll.remaining_mg/1000,'text',true),f=>{
+          const amount=gramsToMg(f.get('grams'));
+          if (attempt?.amount!==amount) attempt={amount,key:attempt?newRequestId():key()};
+          return this.action('weigh',{spool_uuid:id,remaining_mg:amount,revision,stock_revision:stockRevision,request_key:attempt.key});
+        });return;
       }
       if (action==='new-roll'||action==='edit-roll') {
         if (action==='new-roll' ? !this.canCreateRoll() : !this.canChangeRoll('edit'))
@@ -1314,9 +2355,11 @@ class QuackInventoryCard extends HTMLElement {
           const data={};
           for (const [field,name,convert] of rollFields) {
             const value=f.get(field);
-            if (!initialFields || !previewChanged || value!==initialFields.get(field)) data[name]=convert(value);
+            if (!initialFields || value!==initialFields.get(field)) data[name]=convert(value);
           }
           let command=editing?'edit':'create';
+          if (editing && !previewChanged)
+            data.expected=Object.fromEntries(Object.keys(data).map(name=>[name,r[name]??null]));
           if (editing) data.spool_uuid=id;
           if (previewChanged) {
             if (editing && Object.keys(data).length===1) command='rainbow_preview';
@@ -1332,8 +2375,8 @@ class QuackInventoryCard extends HTMLElement {
         const overlay=this.shadowRoot.querySelector('.editor');
         if (canSetRainbow) {
           readPreview=this.mountRainbowFields(overlay,r);
-          if (editing) initialFields=new FormData(overlay.querySelector('form'));
         }
+        if (editing) initialFields=new FormData(overlay.querySelector('form'));
         overlay.querySelector('[data-color-photo]').onclick=()=>this.openColorPicker(overlay).catch(error=>{overlay.querySelector('.form-error').textContent=this.error(error);});return;
       }
       if (/customer|order/.test(action)) {this.recordEditor(action,id);return;}

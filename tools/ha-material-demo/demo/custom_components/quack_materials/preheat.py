@@ -10,6 +10,8 @@ import math
 import time
 import uuid
 
+from .native_graph import table_rows
+from .preheat_storage import load_preheat, migrate_preheat, save_preheat
 from .store import Conflict
 
 
@@ -22,20 +24,6 @@ TERMINAL = {'cancelled', 'expired', 'failed', 'manual_takeover', 'handoff', 'nee
 BASE_FIELDS = ('status', 'door_closed')
 HEAT_FIELDS = ('chamber_temp', 'bed_temp', 'bed_target', 'air_mode',
                'idle_protection', 'maintenance_mode')
-
-
-SCHEMAS = {
-    'job_preheat': 'CREATE TABLE job_preheat(job_uuid TEXT PRIMARY KEY, '
-                   'printer_id TEXT NOT NULL, active INTEGER NOT NULL, data TEXT NOT NULL)',
-    'manual_preheat_attempts': 'CREATE TABLE manual_preheat_attempts(job_uuid TEXT PRIMARY KEY, '
-                               'printer_id TEXT NOT NULL, created_at REAL NOT NULL)',
-    'job_preheat_receipts': 'CREATE TABLE job_preheat_receipts(request_key TEXT PRIMARY KEY, '
-                            'fingerprint TEXT NOT NULL, job_uuid TEXT NOT NULL)',
-}
-INDEXES = {
-    'job_preheat_printer': 'CREATE UNIQUE INDEX job_preheat_printer '
-                           'ON job_preheat(printer_id) WHERE active=1',
-}
 
 
 def _number(value):
@@ -57,55 +45,25 @@ class Preheat:
         self.generation = str(uuid.uuid4())
         with store.connection() as db:
             db.execute('BEGIN IMMEDIATE')
-            for statement in SCHEMAS.values():
-                db.execute(statement.replace('CREATE TABLE ', 'CREATE TABLE IF NOT EXISTS ', 1))
-            self._migrate_legacy_job_reference(db)
-            for statement in INDEXES.values():
-                db.execute(statement.replace('CREATE UNIQUE INDEX ', 'CREATE UNIQUE INDEX IF NOT EXISTS ', 1))
-
-    @staticmethod
-    def _migrate_legacy_job_reference(db):
-        """Remove the old print-job FK without losing attempts or their history."""
-        references = db.execute('PRAGMA foreign_key_list(job_preheat)').fetchall()
-        if not references:
-            return
-        if any(row['table'] != 'jobs' or row['from'] != 'job_uuid' for row in references):
-            raise ValueError('Unsupported preheat foreign-key schema; preserve it for review')
-        columns = [row['name'] for row in db.execute('PRAGMA table_info(job_preheat)')]
-        if columns != ['job_uuid', 'printer_id', 'active', 'data']:
-            raise ValueError('Unsupported preheat columns; preserve them for review')
-        attached = [row['sql'] for row in db.execute(
-            "SELECT sql FROM sqlite_master WHERE tbl_name='job_preheat' "
-            "AND type IN ('index','trigger') AND sql IS NOT NULL")]
-        db.execute(SCHEMAS['job_preheat'].replace('CREATE TABLE job_preheat(',
-                                                  'CREATE TABLE job_preheat_migration('))
-        db.execute('INSERT INTO job_preheat_migration SELECT job_uuid,printer_id,active,data FROM job_preheat')
-        db.execute('DROP TABLE job_preheat')
-        db.execute('ALTER TABLE job_preheat_migration RENAME TO job_preheat')
-        for statement in attached:
-            db.execute(statement)
+            migrate_preheat(db)
 
     def _load(self, db, ident):
-        row = db.execute('SELECT data FROM job_preheat WHERE job_uuid=?', (ident,)).fetchone()
-        if not row:
+        job = load_preheat(db, ident)
+        if job is None:
             raise Conflict('Request preheat for this attempt first')
-        return json.loads(row['data'])
+        return job
 
     def _save(self, db, job):
         active = int(job['phase'] not in TERMINAL or job['phase'] == 'handoff')
-        db.execute('INSERT INTO job_preheat VALUES (?,?,?,?) ON CONFLICT(job_uuid) '
-                   'DO UPDATE SET active=excluded.active,data=excluded.data',
-                   (job['job_uuid'], job['printer_id'], active, json.dumps(job, allow_nan=False)))
+        save_preheat(db, job, active)
 
     def _inventory_job(self, db, ident, physical):
         manual = db.execute('SELECT printer_id FROM manual_preheat_attempts WHERE job_uuid=?', (ident,)).fetchone()
         if manual:
             return manual['printer_id'] == physical
-        row = db.execute('SELECT state,settlement FROM jobs WHERE uuid=?', (ident,)).fetchone()
+        row = db.execute('SELECT state,settlement FROM job_state WHERE uuid=?', (ident,)).fetchone()
         origin = db.execute('SELECT source FROM origins WHERE job_uuid=?', (ident,)).fetchone()
-        native = db.execute("SELECT data FROM bridge WHERE id='native'").fetchone()
-        native_job = next((j for j in json.loads(native['data'])['tables']['print_jobs']
-                           if j['id'] == ident), None) if native else None
+        native_job = next((job for job in table_rows(db, 'print_jobs') if job['id'] == ident), None)
         return bool(row and row['state'] == 'reserved' and row['settlement'] is None and
                     origin and origin['source'] == 'quack_provider' and native_job and
                     native_job.get('printer_id') == physical and native_job.get('state') == 'reserved')
@@ -209,7 +167,7 @@ class Preheat:
             if job['phase'] == 'handoff':
                 # Keep the lease until settlement or a new, safe admission
                 # proves the dispatch has ended. Never cool on this path.
-                row = db.execute('SELECT state,settlement FROM jobs WHERE uuid=?', (job['job_uuid'],)).fetchone()
+                row = db.execute('SELECT state,settlement FROM job_state WHERE uuid=?', (job['job_uuid'],)).fetchone()
                 if row and row['state'] in ('printing', 'paused', 'needs_review') and not row['settlement']:
                     return
             self._transition(db, job, 'cancelled', 'inventory_attempt_changed')
@@ -406,7 +364,7 @@ class Preheat:
             db.execute('BEGIN IMMEDIATE')
             manual_row = db.execute('SELECT printer_id FROM manual_preheat_attempts WHERE job_uuid=?', (job_uuid,)).fetchone()
             if manual:
-                if db.execute('SELECT 1 FROM jobs WHERE uuid=?', (job_uuid,)).fetchone():
+                if db.execute('SELECT 1 FROM job_state WHERE uuid=?', (job_uuid,)).fetchone():
                     raise Conflict('Manual preheat requires a separate identity from print attempts')
                 if manual_row and manual_row['printer_id'] != physical:
                     raise Conflict('Manual preheat belongs to another physical printer')
@@ -416,9 +374,8 @@ class Preheat:
             elif manual_row:
                 raise Conflict('A manual preheat identity cannot be used as a provider print attempt')
             receipt = self._receipt(db, 'manual_request' if manual else 'request', job_uuid, data)
-            prior = db.execute('SELECT data FROM job_preheat WHERE job_uuid=?', (job_uuid,)).fetchone()
-            if prior:
-                job = json.loads(prior['data'])
+            job = load_preheat(db, job_uuid)
+            if job is not None:
                 if any(job[name] != data[name] for name in ('instance_id', 'printer_id', 'parameters')):
                     raise Conflict('Changed preheat data requires a new print attempt')
                 self._evaluate(db, job, observation)
@@ -439,8 +396,8 @@ class Preheat:
                        air_owned=False, pending=None, last_sent_at=0, observation=observation)
             # Expired or manually closed occupants are released inside this same
             # admission transaction, so two connections cannot both win a slot.
-            for row in db.execute('SELECT data FROM job_preheat WHERE active=1').fetchall():
-                occupant = json.loads(row['data'])
+            for row in db.execute('SELECT job_uuid FROM job_preheat WHERE active=1').fetchall():
+                occupant = load_preheat(db, row['job_uuid'])
                 self._evaluate(db, occupant, observation)
                 if self._review_only(db, occupant, physical):
                     # Release only the heater lease. A remaining consumption
@@ -513,8 +470,8 @@ class Preheat:
         reason = self._safe(observation, physical, heat)
         if reason:
             return reason
-        for row in db.execute('SELECT data FROM job_preheat WHERE printer_id=? AND active=1', (physical,)):
-            job = json.loads(row['data'])
+        for row in db.execute('SELECT job_uuid FROM job_preheat WHERE printer_id=? AND active=1', (physical,)):
+            job = load_preheat(db, row['job_uuid'])
             if self._review_only(db, job, physical):
                 continue
             if job['phase'] == 'handoff' or (job['expires_at'] > self.clock() and
@@ -544,14 +501,14 @@ class Preheat:
         changed = []
         with self.store.connection() as db:
             db.execute('BEGIN IMMEDIATE')
-            rows = db.execute('SELECT p.data,m.job_uuid AS manual_uuid FROM job_preheat AS p '
+            rows = db.execute('SELECT p.job_uuid,m.job_uuid AS manual_uuid FROM job_preheat AS p '
                               'LEFT JOIN manual_preheat_attempts AS m ON m.job_uuid=p.job_uuid '
                               'WHERE p.active=1').fetchall()
             for row in rows:
                 enabled = manual_enabled if row['manual_uuid'] is not None else job_enabled
                 if enabled:
                     continue
-                job = json.loads(row['data'])
+                job = load_preheat(db, row['job_uuid'])
                 job['version'] += 1
                 job['pending'] = None
                 self._reset(job)
@@ -564,12 +521,12 @@ class Preheat:
         """Reconcile the latest manual attempt only; never issue commands."""
         with self.store.connection() as db:
             db.execute('BEGIN IMMEDIATE')
-            row = db.execute('SELECT p.data FROM manual_preheat_attempts AS m '
+            row = db.execute('SELECT p.job_uuid FROM manual_preheat_attempts AS m '
                              'JOIN job_preheat AS p ON p.job_uuid=m.job_uuid '
                              'ORDER BY m.created_at DESC,m.rowid DESC LIMIT 1').fetchone()
             if not row:
                 return None
-            job = json.loads(row['data'])
+            job = load_preheat(db, row['job_uuid'])
             self._evaluate(db, job, observation)
             self._save(db, job)
             return self._response(job)
@@ -578,11 +535,11 @@ class Preheat:
         """Legacy-named guard: every durable owner blocks legacy dispatch."""
         if not db.in_transaction:
             raise ValueError('Manual preheat guard requires the existing dispatch transaction')
-        rows = db.execute('SELECT data FROM job_preheat WHERE printer_id=? AND active=1',
+        rows = db.execute('SELECT job_uuid FROM job_preheat WHERE printer_id=? AND active=1',
                           (physical,)).fetchall()
         active = False
         for row in rows:
-            job = json.loads(row['data'])
+            job = load_preheat(db, row['job_uuid'])
             self._evaluate(db, job, job.get('observation'), sample=False)
             self._save(db, job)
             active = active or job['phase'] not in TERMINAL or job['phase'] == 'handoff'
@@ -594,10 +551,10 @@ class Preheat:
             with self.store.connection() as connection:
                 return self.summaries(connection, active_only=active_only)
         result = []
-        query = ('SELECT data FROM job_preheat WHERE active=1 ORDER BY rowid' if active_only
-                 else 'SELECT data FROM job_preheat ORDER BY rowid')
+        query = ('SELECT job_uuid FROM job_preheat WHERE active=1 ORDER BY rowid' if active_only
+                 else 'SELECT job_uuid FROM job_preheat ORDER BY rowid')
         for row in db.execute(query):
-            summary = self._response(json.loads(row['data']))
+            summary = self._response(load_preheat(db, row['job_uuid']))
             summary['ready'] = False
             result.append(summary)
         return result
@@ -677,8 +634,8 @@ class Preheat:
         intents = []
         with self.store.connection() as db:
             db.execute('BEGIN IMMEDIATE')
-            for row in db.execute('SELECT data FROM job_preheat WHERE active=1').fetchall():
-                job = json.loads(row['data'])
+            for row in db.execute('SELECT job_uuid FROM job_preheat WHERE active=1').fetchall():
+                job = load_preheat(db, row['job_uuid'])
                 self._evaluate(db, job, observation)
                 if job['parameters']['enabled'] and (not job['skipped'] or job.get('skip_conditioning')) and job['phase'] in ('heating', 'selecting_air', 'conditioning_bed', 'ready'):
                     kind = 'air_mode' if job['phase'] == 'selecting_air' else 'bed_target'

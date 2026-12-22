@@ -5,7 +5,11 @@ import math
 import re
 import uuid
 
+from .receipt_storage import insert_receipt, read_receipt
+from .roll_metadata import save_roll
+from .native_graph import save_graph
 from .native_bridge import TABLES, stamp, uid
+from .material_journal import target
 from .receipts import canonical_request, digest, matches
 from .profiles import apply_profile_change
 
@@ -79,10 +83,10 @@ class ExplicitSync:
             raise ValueError('Selected changes exceed size limit')
         with self.connection() as db:
             db.execute('BEGIN IMMEDIATE')
-            prior = db.execute('SELECT * FROM receipts WHERE request_key=?', (key,)).fetchone()
+            prior = read_receipt(db, key)
             if prior:
                 if not matches(prior['payload'], fingerprint): raise Conflict('Request key reused with different data')
-                result = json.loads(prior['result'])
+                result = prior['result']
                 if response == 'ack':
                     return dict(accepted=True, request_key=key, revision=self._revision(db),
                                 accepted_revision=result.get('accepted_revision', result.get('revision')))
@@ -91,9 +95,9 @@ class ExplicitSync:
             if request['revision'] > revision or (concurrency == 'revision' and request['revision'] != revision):
                 raise Conflict('HA changed; refresh the comparison before confirming')
             # Start from authoritative HA rows, including independent observer history.
-            if not db.execute("SELECT 1 FROM bridge WHERE id='native'").fetchone():
+            if not db.execute("SELECT 1 FROM native_schema").fetchone():
                 empty = dict(schema_version=8, tables={table: [] for table in TABLES})
-                db.execute("INSERT INTO bridge VALUES ('native',?)", (json.dumps(empty),))
+                save_graph(db, empty)
             snapshot = self.snapshot(db)
             bundle = snapshot['native_bundle']
             tables = bundle['tables']
@@ -126,7 +130,7 @@ class ExplicitSync:
                         raise ValueError('Stock requires measured or estimated provenance')
                 elif 'quality' in change or 'expected_remaining_mg' in change:
                     raise ValueError('Stock provenance requires an explicit stock change')
-                row = db.execute('SELECT * FROM spools WHERE uuid=?', (ident,)).fetchone()
+                row = db.execute('SELECT * FROM spool_state WHERE uuid=?', (ident,)).fetchone()
                 if create:
                     if row or ident in byid: raise Conflict('Spool UUID is already registered')
                     if expected or 'expected_remaining_mg' in change:
@@ -187,8 +191,9 @@ class ExplicitSync:
                     metadata['bambu_material'] = 'Bambu ' + material if material in ('PLA', 'PETG') else None
                 if create or 'filament_preset_id' in selected_fields:
                     metadata['profile_unresolved'] = not bool(native['filament_preset_id'].strip())
-                db.execute('INSERT INTO spools VALUES (?,?,?) ON CONFLICT(uuid) DO UPDATE SET data=excluded.data,remaining_mg=excluded.remaining_mg',
-                    (ident, json.dumps(metadata), amount))
+                save_roll(db, ident, metadata, amount=amount)
+                if create or row['remaining_mg'] != amount:
+                    target(db, ident, amount, 'opening' if create else 'inventory', 'estimated')
                 apply_profile_change(db, ident, change, native)
                 if create:
                     tables['spools'].append(native)
@@ -206,11 +211,11 @@ class ExplicitSync:
                         delta_mg=amount-old_amount, balance_after_mg=amount, operation_key=operation,
                         note='HA ' + change['quality'] + ' explicit stock ' + ('creation' if create else 'correction'),
                         created_at=stamp()))
-            db.execute("UPDATE bridge SET data=? WHERE id='native'", (json.dumps(bundle),))
+            save_graph(db, bundle)
             self.event(db, 'native_apply', dict(request_key=key, spool_uuids=sorted(seen)))
             revision = self._revision(db)
             receipt = dict(receipt_kind='native_apply_v1', accepted_revision=revision)
-            db.execute('INSERT INTO receipts VALUES (?,?,?)', (key, digest(fingerprint), json.dumps(receipt)))
+            insert_receipt(db, key, digest(fingerprint), receipt)
             if response == 'ack':
                 return dict(accepted=True, request_key=key, accepted_revision=revision, revision=revision)
             return self.snapshot(db)

@@ -2,6 +2,11 @@
 import json
 from datetime import datetime, timezone
 
+from .native_graph import load_graph, save_graph
+from .job_allocations import save_allocations
+from .job_settlements import load_settlement
+from .dispatch_storage import dispatch_bindings, insert_dispatch
+from .event_storage import append_event
 from .consumption import number
 from .native_bridge import stamp
 from .provider import DEFAULTS
@@ -66,7 +71,7 @@ def adopt_repeat(store, db, ident, name, telemetry, report):
     key = name_key(name)
     if not key or key.lower() in ('observed p2s print', 'observed printer job', 'unknown', 'unavailable'):
         return False
-    job = db.execute('SELECT * FROM jobs WHERE uuid=?', (ident,)).fetchone()
+    job = db.execute('SELECT * FROM job_state WHERE uuid=?', (ident,)).fetchone()
     origin = db.execute('SELECT source FROM origins WHERE job_uuid=?', (ident,)).fetchone()
     if (not job or job['state'] not in ('printing', 'paused') or job['settlement'] or
             json.loads(job['allocations']) or not origin or origin['source'] != 'printer_observation'):
@@ -86,26 +91,26 @@ def adopt_repeat(store, db, ident, name, telemetry, report):
     if report.get('name_restored') or report.get('status_restored'):
         return False
 
-    candidates = db.execute('''SELECT j.*, d.print_name, d.bindings FROM jobs j
+    candidates = db.execute('''SELECT j.*, d.print_name FROM job_state j
         JOIN provider_dispatch d ON d.job_uuid=j.uuid
         WHERE j.uuid<>? AND d.printer_id=? AND d.status='terminal'
           AND j.state='completed' AND j.settlement IS NOT NULL
-        ORDER BY j.created_at DESC, j.rowid DESC''', (ident, physical)).fetchall()
+        ORDER BY j.created_at DESC, (SELECT rowid FROM jobs WHERE uuid=j.uuid) DESC''', (ident, physical)).fetchall()
     template = None
     for candidate in candidates:
         # A generic project label may cover several plates. The actual dispatch
         # filename is stronger evidence and must not be overridden by that label.
         if key != name_key(candidate['print_name']):
             continue
-        settlement = json.loads(candidate['settlement'])
+        settlement = load_settlement(db, candidate['uuid'])
         if settlement.get('outcome') != 'completed':
             continue
         # updated_at also changes on later cost/consumption corrections. Only
         # immutable lifecycle evidence establishes completion before this start.
         terminal = db.execute('''SELECT created_at FROM events
-            WHERE json_extract(data,'$.uuid')=? AND
-              ((kind='observed_terminal' AND json_extract(data,'$.outcome')='finish') OR
-               (kind='job_settlement' AND json_extract(data,'$.settlement.outcome')='completed'))
+            WHERE subject_uuid=? AND
+              ((kind='observed_terminal' AND outcome='finish') OR
+               (kind='job_settlement' AND settled_outcome='completed'))
             ORDER BY id LIMIT 1''', (candidate['uuid'],)).fetchone()
         completed = timestamp(terminal['created_at']) if terminal else None
         if not completed:
@@ -117,11 +122,11 @@ def adopt_repeat(store, db, ident, name, telemetry, report):
     if template is None:
         return False
     planned = json.loads(template['allocations'])
-    bindings = json.loads(template['bindings'])
+    bindings = dispatch_bindings(db, template['uuid'])
     if not planned or not bindings:
         return False
     allocations, totals, indices = [], {}, set()
-    other = [json.loads(r['allocations']) for r in db.execute('SELECT allocations FROM jobs WHERE settlement IS NULL AND uuid<>?', (ident,))]
+    other = [json.loads(r['allocations']) for r in db.execute('SELECT allocations FROM job_state WHERE settlement IS NULL AND uuid<>?', (ident,))]
     for old in planned:
         amount, index = old.get('weight_mg'), old.get('filament_index')
         if type(amount) is not int or not 0 < amount <= 10**10 or type(index) is not int or index < 0 or index in indices:
@@ -137,7 +142,7 @@ def adopt_repeat(store, db, ident, name, telemetry, report):
             return False
         if any(a.get('slot') == slot['id'] for group in other for a in group):
             return False
-        roll = db.execute('SELECT * FROM spools WHERE uuid=?', (slot['spool_uuid'],)).fetchone()
+        roll = db.execute('SELECT * FROM spool_state WHERE uuid=?', (slot['spool_uuid'],)).fetchone()
         if not roll:
             return False
         metadata = json.loads(roll['data'])
@@ -151,8 +156,8 @@ def adopt_repeat(store, db, ident, name, telemetry, report):
         allocations.append({k: old[k] for k in ('slot', 'spool_uuid', 'weight_mg', 'binding_revision', 'material_preset', 'color', 'filament_index')})
 
     # Inherit only plan/rate configuration; projection creates new allocation IDs.
-    row = db.execute("SELECT data FROM bridge WHERE id='native'").fetchone()
-    bundle = json.loads(row['data']) if row else None
+    row = load_graph(db)
+    bundle = row
     if bundle is not None:
         rows = bundle['tables']['print_jobs']
         source = next((r for r in rows if r['id'] == template['uuid']), {})
@@ -166,17 +171,17 @@ def adopt_repeat(store, db, ident, name, telemetry, report):
                       'maintenance_per_hour_micros', 'repair_reserve_per_hour_micros'):
             if field in source:
                 native[field] = source[field]
-        db.execute("UPDATE bridge SET data=? WHERE id='native'", (json.dumps(bundle),))
-    db.execute('UPDATE jobs SET allocations=?,name=?,updated_at=? WHERE uuid=?', (json.dumps(allocations), name, stamp(), ident))
+        save_graph(db, bundle)
+    db.execute('UPDATE jobs SET name=?,updated_at=? WHERE uuid=?', (name, stamp(), ident))
+    save_allocations(db, ident, allocations)
     # Quack supplied the inherited material plan; the audit retains panel origin.
     db.execute("UPDATE origins SET source='quack_provider' WHERE job_uuid=?", (ident,))
-    db.execute('INSERT INTO provider_dispatch VALUES (?,?,?,?,?,?)', (ident, physical, 'observing', name, json.dumps(bindings), stamp()))
+    insert_dispatch(db, ident, physical, 'observing', name, bindings, stamp())
     # This attempt was already observed before its plan became known. Preserve
     # that start boundary so the accepted sensor sample is not older than a
     # newly invented provider start and lost from cancellation estimation.
-    db.execute('INSERT INTO events(kind,data,created_at) VALUES (?,?,?)',
-        ('observed_provider_start', json.dumps(dict(uuid=ident, provider='duck-poop',
-         identity_quality='completed_template_and_slot_bindings')), job['created_at']))
+    append_event(db, 'observed_provider_start', dict(uuid=ident, provider='duck-poop',
+         identity_quality='completed_template_and_slot_bindings'), job['created_at'])
     store.event(db, 'observed_repeat_adopted', dict(uuid=ident, template_uuid=template['uuid'],
         trigger='printer_panel_repeat', name=name, planned_mg=totals, consumption_quality='estimated', printer_commands_sent=False))
     return True

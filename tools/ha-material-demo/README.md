@@ -1,5 +1,21 @@
 # Home Assistant filament inventory
 
+## Relational component 0.13.13
+
+The release component in `demo/custom_components/quack_materials` matches the
+75-file HA source snapshot checked on 2026-12-22, including the AMS loading
+recipe, service definitions, material catalog and nozzle variant editor.
+The separately named demo namespace remains a compatibility fixture.
+Authoritative profile metadata and settings use STRICT SQLite tables, with
+one canonical string per setting and immutable SHA-256 references. HTTP JSON
+is a transport format. Test fixtures use the relational graph, dispatch,
+preheat and operation receipt storage. The legacy migration test reconstructs
+old leases before conversion.
+
+Open work: validate future profile sharing separately. A source sync neither
+installs the component nor changes any inventory or printer state.
+
+
 This package contains the optional Home Assistant custom integration used by
 QuackSlicer's material provider, its loopback test host, regression tests and
 recovery tools. The domain `quack_material_demo` is retained for compatibility;

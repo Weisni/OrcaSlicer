@@ -6,6 +6,9 @@ the existing ledger revision and receipt table, so a repeated confirmation canno
 book stock twice. Review records contain no credentials.
 """
 import json
+from .receipt_storage import insert_receipt, read_receipt
+from .restart_storage import list_reviews, read_review, write_review
+from .event_storage import event_details
 from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
 from zoneinfo import ZoneInfo
@@ -57,7 +60,7 @@ class RestartRecovery:
                         and prior.get('reason') == 'consumption_requires_review'
                         and self._close_unallocated_declaration(db, prior)):
                     self._save(db, prior)
-            jobs = db.execute('''SELECT DISTINCT j.* FROM jobs j
+            jobs = db.execute('''SELECT DISTINCT j.* FROM job_state j
                 LEFT JOIN observations o ON o.job_uuid=j.uuid AND o.provider=?
                 LEFT JOIN provider_dispatch d ON d.job_uuid=j.uuid
                 WHERE j.settlement IS NULL AND (o.job_uuid IS NOT NULL
@@ -65,7 +68,7 @@ class RestartRecovery:
             jobs = {job['uuid']:job for job in jobs}
             for prior in self._records(db):
                 if prior['pending'] and prior.get('blocks_observation', True):
-                    job = db.execute('SELECT * FROM jobs WHERE uuid=? AND settlement IS NULL', (prior['job_uuid'],)).fetchone()
+                    job = db.execute('SELECT * FROM job_state WHERE uuid=? AND settlement IS NULL', (prior['job_uuid'],)).fetchone()
                     if job is not None:
                         jobs[job['uuid']] = job
             for job in jobs.values():
@@ -87,14 +90,14 @@ class RestartRecovery:
         confirmation. Never fabricate a zero-consumption settlement.
         """
         ident = record['job_uuid']
-        job = db.execute('SELECT allocations,settlement FROM jobs WHERE uuid=?', (ident,)).fetchone()
+        job = db.execute('SELECT allocations,settlement FROM job_state WHERE uuid=?', (ident,)).fetchone()
         origin = db.execute('SELECT source FROM origins WHERE job_uuid=?', (ident,)).fetchone()
         if (not job or job['settlement'] is not None or json.loads(job['allocations'])
                 or not origin or origin['source'] != 'printer_observation'
                 or db.execute('SELECT 1 FROM provider_dispatch WHERE job_uuid=?', (ident,)).fetchone()):
             return False
-        terminal = db.execute("SELECT data FROM events WHERE kind='observed_terminal' AND json_extract(data,'$.uuid')=? ORDER BY id DESC LIMIT 1", (ident,)).fetchone()
-        declaration = json.loads(terminal['data']) if terminal else {}
+        terminal = db.execute("SELECT id FROM events WHERE kind='observed_terminal' AND subject_uuid=? ORDER BY id DESC LIMIT 1", (ident,)).fetchone()
+        declaration = event_details(db, terminal['id']) if terminal else {}
         outcome = declaration.get('outcome')
         expected = ('completed','original_completed') if outcome == 'finish' else ('failed','original_failed')
         if (outcome not in ('finish','failed')
@@ -106,13 +109,12 @@ class RestartRecovery:
         return True
 
     def _load(self, db, ident):
-        row = db.execute('SELECT data FROM bridge WHERE id=?', (self._key(ident),)).fetchone()
-        return json.loads(row['data']) if row else None
+        return read_review(db, self._key(ident))
 
     def _new_record(self, db, job):
         intent = db.execute('SELECT print_name FROM provider_dispatch WHERE job_uuid=?', (job['uuid'],)).fetchone()
-        progress = db.execute("SELECT data FROM events WHERE kind='observed_progress' AND json_extract(data,'$.uuid')=? ORDER BY id DESC LIMIT 1", (job['uuid'],)).fetchone()
-        baseline = json.loads(progress['data']) if progress else {}
+        progress = db.execute("SELECT id FROM events WHERE kind='observed_progress' AND subject_uuid=? ORDER BY id DESC LIMIT 1", (job['uuid'],)).fetchone()
+        baseline = event_details(db, progress['id']) if progress else {}
         baseline.pop('uuid', None)
         self._clean_initial_layers(baseline)
         return dict(job_uuid=job['uuid'], provider=self.provider,
@@ -124,8 +126,7 @@ class RestartRecovery:
         old = self._load(db, record['job_uuid'])
         if old == record:
             return
-        db.execute('INSERT INTO bridge VALUES (?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data',
-                   (self._key(record['job_uuid']), json.dumps(record, sort_keys=True)))
+        write_review(db, self._key(record['job_uuid']), record)
         def decision(record):
             # Persist report freshness without invalidating an unchanged decision.
             result = dict(record)
@@ -141,15 +142,14 @@ class RestartRecovery:
                               reason=record['reason'], pending=record['pending']))
 
     def _records(self, db):
-        return [json.loads(row['data']) for row in db.execute('SELECT data FROM bridge WHERE id LIKE ?',
-                 ('restart_review:' + self.provider + ':%',))]
+        return list_reviews(db, self.provider)
 
     def reviews(self):
         """Pending records for HA notifications and explicit decision controls."""
         with self.store.connection() as db:
             result = []
             for record in self._records(db):
-                job = db.execute('SELECT settlement FROM jobs WHERE uuid=?', (record['job_uuid'],)).fetchone()
+                job = db.execute('SELECT settlement FROM job_state WHERE uuid=?', (record['job_uuid'],)).fetchone()
                 if record['pending'] and job and job['settlement'] is None:
                     result.append({**record, 'revision':self.store._revision(db),
                         'notification_id':'quack_materials_restart_' + record['job_uuid']})
@@ -210,7 +210,7 @@ class RestartRecovery:
             return 'short_restart_checkpoint'
         if not self.unique_daily:
             return None
-        start = db.execute("SELECT created_at FROM events WHERE kind='observed_provider_start' AND json_extract(data,'$.uuid')=? ORDER BY id LIMIT 1", (record['job_uuid'],)).fetchone()
+        start = db.execute("SELECT created_at FROM events WHERE kind='observed_provider_start' AND subject_uuid=? ORDER BY id LIMIT 1", (record['job_uuid'],)).fetchone()
         started = timestamp(start['created_at']) if start else None
         if not started:
             return None
@@ -219,8 +219,8 @@ class RestartRecovery:
         attempts = set()
         for row in db.execute('''SELECT j.uuid,j.created_at,j.updated_at,j.settlement,d.print_name,
                 (SELECT e.created_at FROM events e WHERE e.kind='observed_provider_start'
-                 AND json_extract(e.data,'$.uuid')=j.uuid ORDER BY e.id LIMIT 1) started_at
-                FROM jobs j LEFT JOIN provider_dispatch d ON d.job_uuid=j.uuid
+                 AND e.subject_uuid=j.uuid ORDER BY e.id LIMIT 1) started_at
+                FROM job_state j LEFT JOIN provider_dispatch d ON d.job_uuid=j.uuid
                 WHERE d.print_name=? OR j.name=?''', (record['name'], record['name'])):
             when = timestamp(row['started_at'] or row['created_at'])
             if when is None or first_day <= when.astimezone(self.timezone).date() <= last_day:
@@ -275,10 +275,10 @@ class RestartRecovery:
         with self.store.connection() as db:
             db.execute('BEGIN IMMEDIATE')
             records = [r for r in self._records(db) if r['pending'] and r.get('blocks_observation', True) and db.execute(
-                'SELECT 1 FROM jobs WHERE uuid=? AND settlement IS NULL', (r['job_uuid'],)).fetchone()]
+                'SELECT 1 FROM job_state WHERE uuid=? AND settlement IS NULL', (r['job_uuid'],)).fetchone()]
             observation = db.execute('SELECT job_uuid FROM observations WHERE provider=?', (self.provider,)).fetchone()
             ident = records[0]['job_uuid'] if records else observation['job_uuid'] if observation else None
-            job = db.execute('SELECT * FROM jobs WHERE uuid=? AND settlement IS NULL', (ident,)).fetchone() if ident else None
+            job = db.execute('SELECT * FROM job_state WHERE uuid=? AND settlement IS NULL', (ident,)).fetchone() if ident else None
             if job is None:
                 # With no prior attempt, fresh ACTIVE starts through the ordinary
                 # observer; idle reads never create recovery documents or events.
@@ -366,15 +366,15 @@ class RestartRecovery:
         fingerprint = canonical_request('restart_confirmation', request)
         with self.store.connection() as db:
             db.execute('BEGIN IMMEDIATE')
-            receipt = db.execute('SELECT * FROM receipts WHERE request_key=?', (key,)).fetchone()
+            receipt = read_receipt(db, key)
             if receipt:
                 if not matches(receipt['payload'], fingerprint):
                     raise Conflict('Restart confirmation key reused')
-                return json.loads(receipt['result'])
+                return receipt['result']
             if request['revision'] != self.store._revision(db):
                 raise Conflict('HA changed; reload before restart confirmation')
             record = self._load(db, ident)
-            job = db.execute('SELECT * FROM jobs WHERE uuid=?', (ident,)).fetchone()
+            job = db.execute('SELECT * FROM job_state WHERE uuid=?', (ident,)).fetchone()
             if not record or not record['pending'] or not job or job['settlement'] is not None:
                 raise Conflict('Restart review is no longer pending')
             observed = record.get('observed') or {}
@@ -425,7 +425,7 @@ class RestartRecovery:
                 db.execute("UPDATE provider_dispatch SET status='terminal',updated_at=? WHERE job_uuid=?", (stamp(), ident))
                 db.execute('UPDATE observations SET job_uuid=NULL WHERE provider=? AND job_uuid=?', (self.provider, ident))
                 record['blocks_observation'] = False
-                settled = db.execute('SELECT settlement FROM jobs WHERE uuid=?', (ident,)).fetchone()['settlement']
+                settled = db.execute('SELECT settlement FROM job_state WHERE uuid=?', (ident,)).fetchone()['settlement']
                 if settled is None:
                     db.execute("UPDATE jobs SET state='needs_review',updated_at=? WHERE uuid=?", (stamp(), ident))
                     record.update(reason='consumption_requires_review', requires_confirmation=True)
@@ -435,5 +435,8 @@ class RestartRecovery:
             self._save(db, record)
             self.store.event(db, 'restart_confirmation', dict(job_uuid=ident, action=action, pending=record['pending']))
             result = dict(accepted=True, job_uuid=ident, action=action, pending=record['pending'], revision=self.store._revision(db))
-            db.execute('INSERT INTO receipts VALUES (?,?,?)', (key, digest(fingerprint), json.dumps(result)))
+            insert_receipt(db, key, digest(fingerprint), result)
             return result
+
+
+

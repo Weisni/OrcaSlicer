@@ -9,6 +9,9 @@ from pathlib import Path
 
 from custom_components.quack_materials.store import Store, Conflict
 from custom_components.quack_materials.native_bridge import TABLES
+from custom_components.quack_materials.native_graph import load_graph, save_graph
+from custom_components.quack_materials.dispatch_storage import insert_dispatch
+from custom_components.quack_materials.job_settlements import save_settlement
 from custom_components.quack_materials.preheat import Preheat
 
 
@@ -27,13 +30,12 @@ class PreheatTests(unittest.TestCase):
     def reserve(self, printer='P2S-test', source='quack_provider', state='reserved'):
         ident = str(uuid.uuid4())
         with self.store.connection() as db:
-            db.execute('INSERT INTO jobs VALUES (?,?,?,?,?,NULL,?,?)',
-                       (ident, 'provider:' + ident, 'Plate', state, '[]', 'now', 'now'))
+            db.execute('INSERT INTO jobs VALUES (?,?,?,?,?,?)',
+                       (ident, 'provider:' + ident, 'Plate', state, 'now', 'now'))
             db.execute('INSERT INTO origins VALUES (?,?)', (ident, source))
-            row = db.execute("SELECT data FROM bridge WHERE id='native'").fetchone()
-            bundle = json.loads(row['data']) if row else {'schema_version': 8, 'tables': {name: [] for name in TABLES}}
+            bundle = load_graph(db) or {'schema_version': 8, 'tables': {name: [] for name in TABLES}}
             bundle['tables']['print_jobs'].append(dict(id=ident, printer_id=printer, state=state, job_name='Plate', idempotency_key=ident))
-            db.execute("INSERT OR REPLACE INTO bridge VALUES ('native',?)", (json.dumps(bundle),))
+            save_graph(db, bundle)
         return ident
 
     def observation(self, **changes):
@@ -287,7 +289,7 @@ class PreheatTests(unittest.TestCase):
 
     def test_claim_rollback_preserves_readiness_and_inventory_and_history(self):
         with self.store.connection() as db:
-            db.execute("INSERT INTO spools VALUES ('sentinel', '{}', 987654)")
+            db.execute("INSERT INTO spools VALUES ('sentinel', 987654)")
             self.store.event(db, 'unrelated_history', dict(evidence='retain'))
             protected = list(db.execute('SELECT uuid,remaining_mg FROM spools'))
         response = self.core.request(self.job, self.request(False), self.observation())
@@ -358,20 +360,21 @@ class PreheatTests(unittest.TestCase):
         self.assertEqual(self.core.tick(self.observation(status='running')), [])
         with self.assertRaises(Conflict): self.core.request(other, self.request(False, request_key='other-start'), self.observation())
         with self.store.connection() as db:
-            db.execute("UPDATE jobs SET state='failed',settlement='{}' WHERE uuid=?", (self.job,))
+            db.execute("UPDATE jobs SET state='failed' WHERE uuid=?", (self.job,))
+            save_settlement(db, self.job, {})
         self.assertEqual(self.core.tick(self.observation()), [])
         self.assertEqual(self.core.request(other, self.request(False, request_key='other-start'), self.observation())['job_uuid'], other)
 
     def test_recovery_schema_constants_recreate_tables_and_active_printer_index(self):
         import sqlite3
-        from custom_components.quack_materials.preheat import SCHEMAS, INDEXES
+        from custom_components.quack_materials.preheat_storage import SCHEMAS, INDEXES
         with sqlite3.connect(':memory:') as db:
             self.addCleanup(db.close)
             for statement in SCHEMAS.values(): db.execute(statement)
             for statement in INDEXES.values(): db.execute(statement)
-            db.execute("INSERT INTO job_preheat VALUES ('a','printer',1,'{}')")
+            db.execute("INSERT INTO job_preheat VALUES ('a','printer',1,'instance',1,'ready','test','generation',100)")
             with self.assertRaises(sqlite3.IntegrityError):
-                db.execute("INSERT INTO job_preheat VALUES ('b','printer',1,'{}')")
+                db.execute("INSERT INTO job_preheat VALUES ('b','printer',1,'instance',1,'ready','test','generation',100)")
 
     def test_brief_door_open_requires_recovery_to_pre_open_temperature(self):
         self.core.request(self.job, self.request(), self.observation())
@@ -424,8 +427,7 @@ class PreheatTests(unittest.TestCase):
                         db.execute('BEGIN IMMEDIATE')
                         self.core.claim_in_transaction(db, self.job,
                             dict(instance_id='quack-1', version=response['version']))
-                        db.execute('INSERT INTO provider_dispatch VALUES (?,?,?,?,?,?)',
-                                   (self.job, 'P2S-test', 'prepared', 'Plate', '[]', 'now'))
+                        insert_dispatch(db, self.job, 'P2S-test', 'prepared', 'Plate', [], 'now')
                 with self.store.connection() as db:
                     self.assertEqual(db.execute('SELECT count(*) FROM provider_dispatch').fetchone()[0], 0)
         self.core.observation_reader = lambda: self.observation()
@@ -489,7 +491,7 @@ class PreheatTests(unittest.TestCase):
         ident = str(uuid.uuid4())
         with self.store.connection() as db:
             before = {name: [tuple(row) for row in db.execute('SELECT * FROM ' + name)]
-                      for name in ('jobs', 'origins', 'provider_dispatch', 'spools', 'slots', 'bridge')}
+                      for name in ('jobs', 'origins', 'provider_dispatch', 'spools', 'slots', 'native_print_jobs')}
         self.assertIsNone(self.core.manual_status(self.observation()))
         response = self.core.request_manual(ident, self.manual_request(ident), self.observation())
         self.assertEqual(response['job_uuid'], ident)
@@ -782,26 +784,34 @@ class PreheatTests(unittest.TestCase):
 
     def test_legacy_job_foreign_key_migration_preserves_all_rows_receipts_and_index(self):
         import sqlite3
-        with self.store.connection() as db:
-            db.execute('DROP TABLE job_preheat')
-            db.execute('CREATE TABLE job_preheat(job_uuid TEXT PRIMARY KEY REFERENCES jobs(uuid), '
-                       'printer_id TEXT NOT NULL, active INTEGER NOT NULL, data TEXT NOT NULL)')
-            db.execute('CREATE UNIQUE INDEX job_preheat_printer ON job_preheat(printer_id) WHERE active=1')
+        from custom_components.quack_materials.preheat_storage import load_preheat
         response = self.core.request(self.job, self.request(False), self.observation())
         self.core.cancel(self.job, self.command(response, 'provider-cancel'), self.observation())
         other = self.reserve()
         self.core.request(other, self.request(False, request_key='second-provider'), self.observation())
+        def leases(db):
+            return [(row[0], row[1], row[2], load_preheat(db, row[0])) for row in
+                    db.execute('SELECT job_uuid,printer_id,active FROM job_preheat ORDER BY job_uuid')]
+
+        # Reconstruct the old database from actual active and cancelled leases.
         with self.store.connection() as db:
-            before = [tuple(row) for row in db.execute('SELECT * FROM job_preheat ORDER BY job_uuid')]
+            before = leases(db)
+            db.execute('DROP TABLE job_preheat')
+            db.execute('CREATE TABLE job_preheat(job_uuid TEXT PRIMARY KEY REFERENCES jobs(uuid), '
+                       'printer_id TEXT NOT NULL, active INTEGER NOT NULL, data TEXT NOT NULL)')
+            db.execute('CREATE UNIQUE INDEX job_preheat_printer ON job_preheat(printer_id) WHERE active=1')
+            db.executemany('INSERT INTO job_preheat VALUES (?,?,?,?)',
+                           [(job, printer, active, json.dumps(data)) for job, printer, active, data in before])
             receipts = [tuple(row) for row in db.execute('SELECT * FROM job_preheat_receipts ORDER BY request_key')]
             self.assertTrue(db.execute('PRAGMA foreign_key_list(job_preheat)').fetchall())
         self.core = Preheat(self.store, clock=lambda: self.now)
         with self.store.connection() as db:
             self.assertEqual(db.execute('PRAGMA foreign_key_list(job_preheat)').fetchall(), [])
-            self.assertEqual(before, [tuple(row) for row in db.execute('SELECT * FROM job_preheat ORDER BY job_uuid')])
+            self.assertEqual(before, leases(db))
             self.assertEqual(receipts, [tuple(row) for row in db.execute('SELECT * FROM job_preheat_receipts ORDER BY request_key')])
             with self.assertRaises(sqlite3.IntegrityError):
-                db.execute('INSERT INTO job_preheat VALUES (?,?,1,?)', (str(uuid.uuid4()), 'P2S-test', '{}'))
+                db.execute("INSERT INTO job_preheat VALUES (?, ?, 1, 'instance', 1, 'ready', 'test', 'gen', 100)",
+                           (str(uuid.uuid4()), 'P2S-test'))
             self.assertEqual(db.execute('PRAGMA foreign_key_check').fetchall(), [])
 
     def test_manual_recovery_roundtrip_preserves_ledgers_and_printer_exclusion(self):
@@ -862,8 +872,8 @@ class PreheatTests(unittest.TestCase):
         for status in ('prepared', 'accepted', 'uncertain', 'observing'):
             with self.subTest(status=status):
                 with self.store.connection() as db:
-                    db.execute('INSERT OR REPLACE INTO provider_dispatch VALUES (?,?,?,?,?,?)',
-                               (self.job, 'P2S-test', status, 'Plate', '[]', 'now'))
+                    db.execute('DELETE FROM provider_dispatch WHERE job_uuid=?', (self.job,))
+                    insert_dispatch(db, self.job, 'P2S-test', status, 'Plate', [], 'now')
                 ident = str(uuid.uuid4())
                 with self.assertRaises(Conflict):
                     self.core.request_manual(ident, self.manual_request(ident), self.observation())
@@ -889,8 +899,7 @@ class PreheatTests(unittest.TestCase):
         self.assertEqual(self.core.manual_admission_reason(self.observation(idle_protection=False)), 'idle_protection_unavailable')
         with self.store.connection() as db:
             self.assertEqual(before, list(db.iterdump()))
-            db.execute('INSERT INTO provider_dispatch VALUES (?,?,?,?,?,?)',
-                       (self.job, 'P2S-test', 'uncertain', 'Plate', '[]', 'now'))
+            insert_dispatch(db, self.job, 'P2S-test', 'uncertain', 'Plate', [], 'now')
         self.assertEqual(self.core.manual_admission_reason(self.observation()), 'dispatch_pending')
         ident = str(uuid.uuid4())
         with self.assertRaises(Conflict): self.core.request_manual(ident, self.manual_request(ident), self.observation())

@@ -1,7 +1,15 @@
 """Admin-only HA adapter for coordinated material assignment."""
+import asyncio
+import logging
+import re
+
+from .access import manage_inventory
 from .slot_assignment import AssignmentCoordinator, CommandNotSent, PROFILES
 from .store import Conflict
 from .topology import combined_slots
+
+
+_LOGGER = logging.getLogger(__name__)
 
 
 def printer_ready(hass, entity, stage_entity):
@@ -65,6 +73,91 @@ async def async_setup_assignment(hass, store, settings, publish):
         hass.async_add_executor_job, active_slots=combined_slots(store.base_slots, saved))
     coordinator.ams_topology = topology
     await hass.async_add_executor_job(coordinator.initialize)
+    await hass.async_add_executor_job(coordinator.review_interrupted)
+
+    target = config.get('failure_notify_service', settings.get('filament_check_notify_service'))
+    if target is not None and (not isinstance(target, str) or
+                               not re.fullmatch(r'notify\.mobile_app_[a-z0-9_]+', target)):
+        raise ValueError('Assignment failure notifications require a Companion App service')
+    in_flight = {}
+
+    def nfc_complete(user_id, scan_id, broker, operation):
+        if scan_id is not None and broker and operation.get('status') == 'confirmed':
+            try:
+                broker.route_complete(user_id, scan_id)
+            except ValueError:
+                pass
+
+    async def report_failure(operation):
+        # Keep the canonical binding unchanged. Persist review status and claim
+        # at most one push per receipt, including across replay/restart.
+        updated, send_push = await hass.async_add_executor_job(
+            coordinator.record_confirmation_failure, operation, bool(target))
+        if not send_push:
+            return
+        try:
+            snapshot = await hass.async_add_executor_job(store.snapshot)
+            roll = next((r for r in snapshot['spools'] if r['uuid'] == updated['spool_uuid']), {})
+            name = ' '.join(filter(None, (roll.get('manufacturer'), roll.get('product')))) or 'Bestandsrolle'
+            await hass.services.async_call('notify', target.split('.', 1)[1], {
+                'title':'Filament-Zuweisung nicht bestätigt',
+                'message':f"{updated['slot']} · {name}: {updated['message']}",
+                'data':{'tag':'quack-assignment-'+updated['request_key']},
+            }, blocking=True)
+        except Exception:
+            _LOGGER.exception('Unable to deliver the assignment failure notification')
+
+    async def receive_deferred(data, user_id, scan_id, broker):
+        fields = coordinator.request_fields(data)
+        key = fields['request_key']
+        if key in in_flight:
+            current_fields, accepted = in_flight[key]
+            if current_fields != fields:
+                raise Conflict('Operation ID already belongs to a different assignment')
+            return await asyncio.shield(accepted)
+        accepted = asyncio.get_running_loop().create_future()
+        in_flight[key] = (fields, accepted)
+        coordinator.active_background.add(key)
+        started = None
+
+        def on_accepted(operation):
+            nonlocal started
+            started = operation
+            if not accepted.done():
+                accepted.set_result(dict(operation))
+
+        async def run():
+            try:
+                result = await coordinator.assign(data, on_accepted=on_accepted)
+                if not accepted.done():
+                    on_accepted(result)
+                if result['status'] == 'pending':
+                    await report_failure(result)
+                else:
+                    nfc_complete(user_id, scan_id, broker, result)
+                await publish()
+            except asyncio.CancelledError:
+                if not accepted.done():
+                    accepted.cancel()
+                raise
+            except Exception as error:
+                if not accepted.done():
+                    accepted.set_exception(error)
+                elif started and started['status'] == 'pending':
+                    try:
+                        message = str(error) if isinstance(error, Conflict) else 'Druckerstatus konnte nicht bestätigt werden.'
+                        current = await hass.async_add_executor_job(coordinator.existing, fields)
+                        await report_failure(dict(current or started, message=message))
+                        await publish()
+                    except Exception:
+                        _LOGGER.exception('Unable to record printer assignment result')
+            finally:
+                in_flight.pop(key, None)
+                coordinator.active_background.discard(key)
+
+        # Runtime-owned task: the initiating UI or HTTP connection may close.
+        hass.async_create_background_task(run(), f'quack material assignment {key}')
+        return await asyncio.shield(accepted)
 
     class AssignmentView(HomeAssistantView):
         url = '/api/quack_materials/slot_assignment'
@@ -74,13 +167,13 @@ async def async_setup_assignment(hass, store, settings, publish):
 
         async def get(self, request):
             user = request.get('hass_user')
-            if not user or not user.is_admin:
+            if not manage_inventory(user, settings):
                 return self.json({'error':'Inventory administrator access required'}, status_code=403)
             return self.json(await assignment_status(hass, coordinator))
 
         async def post(self, request):
             user = request.get('hass_user')
-            if not user or not user.is_admin:
+            if not manage_inventory(user, settings):
                 return self.json({'error':'Inventory administrator access required'}, status_code=403)
             try:
                 if request.content_length is None or not 0 < request.content_length <= 2048:
@@ -105,13 +198,16 @@ async def async_setup_assignment(hass, store, settings, publish):
                         existing = await hass.async_add_executor_job(coordinator.existing, fields)
                         if existing is None:
                             raise ValueError('NFC request unavailable')
+                defer = data.get('defer', False)
+                if type(defer) is not bool or (defer and (data.get('retry') or data.get('cancel'))):
+                    raise ValueError('Invalid confirmation mode')
+                if defer:
+                    result = await receive_deferred(data, getattr(user, 'id', None), scan_id, broker)
+                    return self.json(result, status_code=202 if result['status'] == 'pending' else 200)
+                if data.get('request_key') in in_flight:
+                    raise Conflict('Printer confirmation is still running')
                 result = await coordinator.assign(data)
-                if scan_id is not None and broker and result.get('status') == 'confirmed':
-                    # Completion bookkeeping must not fail an already durable commit.
-                    try:
-                        broker.route_complete(user.id, scan_id)
-                    except ValueError:
-                        pass
+                nfc_complete(getattr(user, 'id', None), scan_id, broker, result)
                 await publish()
                 return self.json(result)
             except Conflict as error:
@@ -120,7 +216,7 @@ async def async_setup_assignment(hass, store, settings, publish):
                 return self.json({'error':'Invalid assignment request'}, status_code=400)
 
     hass.http.register_view(AssignmentView())
-    add_extra_js_url(hass, '/quack-materials/slot_picker.js?v=20261207.0139')
+    add_extra_js_url(hass, '/quack-materials/slot_picker.js?v=20261211.0800')
     return coordinator
 
 

@@ -369,3 +369,4 @@ function rollDisplayName(roll) {
   window.QuackSlots={open,isOpen:()=>!!activePicker?.isConnected,filterRolls,reason,escape,loadedSlot,visibleSlots};
 
 })();
+

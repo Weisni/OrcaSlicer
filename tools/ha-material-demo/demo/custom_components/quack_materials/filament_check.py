@@ -1,6 +1,7 @@
 """Optional identity checks for manual filament loads, separate from the stock ledger."""
 
 import json
+from .dispatch_storage import dispatch_bindings
 import re
 from time import monotonic
 from uuid import UUID, uuid4
@@ -17,19 +18,19 @@ def roll_name(roll):
 
 
 def read_roll(db, roll):
-    row = db.execute('SELECT data FROM spools WHERE uuid=?', (roll,)).fetchone()
+    row = db.execute('SELECT data FROM spool_state WHERE uuid=?', (roll,)).fetchone()
     return {**json.loads(row['data']), 'uuid': roll} if row else None
 
 
 def live_roll(store, job, roll):
     with store.connection() as db:
         db.execute('BEGIN')
-        dispatch = db.execute('''SELECT d.bindings FROM provider_dispatch AS d JOIN jobs AS j ON j.uuid=d.job_uuid
+        dispatch = db.execute('''SELECT d.job_uuid FROM provider_dispatch AS d JOIN job_state AS j ON j.uuid=d.job_uuid
                                  WHERE d.job_uuid=? AND d.printer_id=? AND j.settlement IS NULL
                                    AND d.status IN ('accepted','observing')''',
                               (job, store.settings.get('provider_printer_id'))).fetchone()
         if dispatch and any(binding.get('manual_external') is True and binding.get('slot') == 'EXT'
-                            and binding.get('spool_uuid') == roll for binding in json.loads(dispatch['bindings'])):
+                            and binding.get('spool_uuid') == roll for binding in dispatch_bindings(db, dispatch['job_uuid'])):
             return read_roll(db, roll)
         return None
 

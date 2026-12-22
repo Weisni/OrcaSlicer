@@ -2,13 +2,13 @@
 import copy
 import json
 
+from .receipt_storage import insert_receipt, read_receipt
+from .native_graph import load_graph, save_graph
 from .native_bridge import stamp
 from .receipts import canonical_request, digest, matches
+from .order_cost_storage import load_costs, save_costs
 
 LIMIT=10**12
-
-
-def cost_key(ident):return 'order-costs:'+ident
 
 
 def normalize_items(items):
@@ -36,10 +36,8 @@ def normalize_items(items):
 
 
 def read_order_costs(db,order):
-    row=db.execute('SELECT data FROM bridge WHERE id=?',(cost_key(order['id']),)).fetchone()
-    if row:
-        result=json.loads(row['data'])
-    else:
+    result=load_costs(db, order['id'])
+    if result is None:
         result=dict(schema_version=1,order_uuid=order['id'],currency=order['currency'],
             legacy_cost_micros=order.get('other_cost_micros',0),items=[])
     result['total_cost_micros']=result['legacy_cost_micros']+sum(item['total_micros'] for item in result['items'])
@@ -50,16 +48,15 @@ def sync_order_cost_totals(db,orders):
     """Keep named positions when native clients adjust the aggregate lump sum."""
     from .store import Conflict
     by_id={order['id']:order for order in orders}
-    for row in db.execute("SELECT id,data FROM bridge WHERE id LIKE 'order-costs:%'").fetchall():
-        costs=json.loads(row['data']);order=by_id.get(costs['order_uuid'])
+    for (ident,) in db.execute("SELECT order_uuid FROM order_cost_baselines").fetchall():
+        costs=load_costs(db, ident);order=by_id.get(ident)
         if not order:raise Conflict('Archive orders with named costs instead of deleting them')
         if order['currency']!=costs['currency']:raise Conflict('Named order costs cannot be reinterpreted in another currency')
         total=order.get('other_cost_micros',0);positions=sum(item['total_micros'] for item in costs['items'])
         if type(total) is not int or total<positions or total>LIMIT:
             raise Conflict('Other cost total cannot be below its named positions; edit the positions in HA')
         if costs['legacy_cost_micros']!=total-positions:
-            costs['legacy_cost_micros']=total-positions
-            db.execute('UPDATE bridge SET data=? WHERE id=?',(json.dumps(costs),row['id']))
+            db.execute('UPDATE order_cost_baselines SET legacy_cost_micros=? WHERE order_uuid=?', (total-positions,ident))
 
 
 def save_order_cost_items(store,request):
@@ -72,14 +69,14 @@ def save_order_cost_items(store,request):
     items=normalize_items(request['items']);fingerprint=canonical_request('order_cost_items',request)
     with store.connection() as db:
         db.execute('BEGIN IMMEDIATE')
-        receipt=db.execute('SELECT * FROM receipts WHERE request_key=?',(key,)).fetchone()
+        receipt=read_receipt(db, key)
         if receipt:
             if not matches(receipt['payload'],fingerprint):raise Conflict('Order cost request key reused')
-            return json.loads(receipt['result'])
+            return receipt['result']
         if request['revision']!=store._revision(db):raise Conflict('HA changed; reload before editing order costs')
-        native=db.execute("SELECT data FROM bridge WHERE id='native'").fetchone()
+        native=load_graph(db)
         if not native:raise ValueError('Unknown order')
-        bundle=json.loads(native['data'])
+        bundle=native
         order=next((row for row in bundle['tables']['customer_orders'] if row['id']==ident),None)
         if not order:raise ValueError('Unknown order')
         if order.get('archived'):raise Conflict('Restore the order before editing its costs')
@@ -88,10 +85,9 @@ def save_order_cost_items(store,request):
         if not 0<=amount<=LIMIT:raise ValueError('Order cost total exceeds the supported range')
         after.pop('total_cost_micros',None)
         order['other_cost_micros']=amount;order['updated_at']=stamp()
-        db.execute('INSERT INTO bridge VALUES (?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data',
-            (cost_key(ident),json.dumps(after)))
-        db.execute("UPDATE bridge SET data=? WHERE id='native'",(json.dumps(bundle),))
+        save_costs(db, after)
+        save_graph(db, bundle)
         store.event(db,'order_cost_items',dict(order_uuid=ident,before=before,after={**after,'total_cost_micros':amount}))
         result=dict(accepted=True,order_uuid=ident,revision=store._revision(db))
-        db.execute('INSERT INTO receipts VALUES (?,?,?)',(key,digest(fingerprint),json.dumps(result)))
+        insert_receipt(db, key, digest(fingerprint), result)
         return result

@@ -170,6 +170,11 @@ class AccountNfcBroker(NfcBroker):
         target = self.defaults.get(user)
         if target is not None and target not in known:
             selected, target = False, None
+        # A registered scanning phone with a known frontend is a safe default.
+        # Preserve an explicitly chosen account preference (including no fixed device).
+        if not selected and any(r['user_id'] == user and r['device_id'] == device
+                                for r in self.bindings.values()):
+            selected, target = True, device
         if not selected and len(known) == 1:
             target = next(iter(known))
         unidentified = target is not None and len(known) > 1 and not any(

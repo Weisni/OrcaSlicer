@@ -2,12 +2,12 @@
 import asyncio
 import json
 import logging
-import os
 import re
+import sqlite3
 from pathlib import Path
-from tempfile import NamedTemporaryFile
 
 from .access import ROLL_PERMISSIONS
+from .account_storage import imported, load_permissions, save_permissions
 
 _LOGGER = logging.getLogger(__name__)
 _ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
@@ -32,17 +32,18 @@ class PermissionConflict(Exception):
 
 
 class RollPermissions:
-    def __init__(self, hass, yaml_users, allowed):
+    def __init__(self, hass, yaml_users, allowed, inventory):
         self.hass = hass
         self.fallback = frozenset(yaml_users)
         self.allowed = frozenset(allowed)
+        self.inventory = inventory
         self.path = Path(hass.config.path(".storage", "quack_materials_roll_permissions.json"))
         self.overrides = {}
         self.extra_permissions = {}
         self.available = True
         self.lock = asyncio.Lock()
 
-    def _read(self):
+    def _read_legacy(self):
         try:
             with self.path.open("rb") as stream:
                 raw = stream.read(_MAX_STORAGE + 1)
@@ -51,7 +52,8 @@ class RollPermissions:
         if len(raw) > _MAX_STORAGE:
             raise ValueError("Invalid permission store size")
         data = json.loads(raw)
-        if (not isinstance(data, dict) or type(data.get("version")) is not int
+        if (not isinstance(data, dict) or set(data) - {"version","overrides","roll_permissions"}
+                or type(data.get("version")) is not int
                 or data["version"] != 1 or not isinstance(data.get("overrides"), dict)
                 or any(not _ID.fullmatch(key) or type(value) is not bool
                        for key, value in data["overrides"].items())):
@@ -64,10 +66,17 @@ class RollPermissions:
             raise ValueError("Invalid roll permissions")
         return data["overrides"], extra
 
+    def _read(self):
+        with self.inventory.connection() as db:
+            db.execute('BEGIN IMMEDIATE')
+            if not imported(db, 'roll_permissions'):
+                save_permissions(db, *self._read_legacy())
+            return load_permissions(db)
+
     async def load(self):
         try:
             self.overrides, self.extra_permissions = await self.hass.async_add_executor_job(self._read)
-        except (OSError, ValueError):
+        except (sqlite3.Error, OSError, ValueError):
             self.available = False
             _LOGGER.error("Roll permission storage could not be read; delegation disabled")
 
@@ -95,23 +104,16 @@ class RollPermissions:
                 "accounts": sorted(rows, key=lambda row: (row["name"].casefold(), row["user_id"]))}
 
     def _save(self, overrides, extra_permissions):
-        # Older installations read the creation overrides and ignore the extra fields.
         contents = json.dumps({"version": 1, "overrides": overrides,
                                "roll_permissions": extra_permissions}, sort_keys=True)
         if len(contents) > _MAX_STORAGE:
             raise ValueError("Invalid permission store size")
-        temporary = None
         try:
-            with NamedTemporaryFile(mode="w", encoding="utf-8", dir=self.path.parent,
-                                    prefix=".quack-roll-permissions-", delete=False) as stream:
-                temporary = stream.name
-                stream.write(contents)
-                stream.flush()
-                os.fsync(stream.fileno())
-            os.replace(temporary, self.path)
-        finally:
-            if temporary is not None:
-                Path(temporary).unlink(missing_ok=True)
+            with self.inventory.connection() as db:
+                db.execute('BEGIN IMMEDIATE')
+                save_permissions(db, overrides, extra_permissions)
+        except sqlite3.Error as error:
+            raise OSError('Could not persist roll grants') from error
 
     async def set_account(self, data):
         if (not isinstance(data, dict) or not isinstance(data.get("user_id"), str)

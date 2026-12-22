@@ -9,8 +9,25 @@ from contextlib import contextmanager, nullcontext
 from datetime import datetime, timezone
 from pathlib import Path
 
+from .roll_metadata import migrate_rolls, roll_records, save_roll
+from .native_graph import load_graph, migrate_graph
 from .topology import (ADDITIONAL_AMS, SLOTS, combined_slots, enabled_slots,
                        managed_ams, validate_ams_record, validate_deactivation)
+from .material_journal import backup, book_consumption, migrate, target
+from .job_allocations import migrate_allocations, save_allocations
+from .profile_storage import LEGACY_SCHEMA as LEGACY_PROFILES, migrate_profiles
+from .order_details_storage import migrate_order_details
+from .typed_records import create_record_schema
+from .job_settlements import load_settlement, migrate_settlements, save_settlement
+from .preheat_storage import migrate_preheat
+from .order_cost_storage import migrate_costs
+from .bridge_records import LEGACY as LEGACY_BRIDGE, migrate_bridge
+from .dispatch_storage import migrate_dispatch, stockless_details
+from .receipt_storage import LEGACY as LEGACY_RECEIPTS, migrate_receipts
+from .assignment_storage import migrate_assignments
+from .ams_storage import migrate_ams, save_units
+from .event_storage import append_event, event_details, migrate_events
+from .account_storage import create_account_schema
 
 
 class Conflict(ValueError):
@@ -36,7 +53,7 @@ from .consumption import Consumption
 
 
 class Store(Lifecycle, NativeBridge, Pilot, ExplicitSync, Provider, Consumption):
-    def __init__(self, path, seed_demo=True, settings=None):
+    def __init__(self, path, seed_demo=True, settings=None, *, _restore_legacy=False):
         self.settings = settings or {}
         self.base_slots = enabled_slots(self.settings)
         # Only native read pages use this cache; write transactions always project
@@ -66,26 +83,69 @@ class Store(Lifecycle, NativeBridge, Pilot, ExplicitSync, Provider, Consumption)
                 CREATE TABLE IF NOT EXISTS observations(provider TEXT PRIMARY KEY, state TEXT NOT NULL,
                     job_uuid TEXT REFERENCES jobs(uuid));
                 CREATE TABLE IF NOT EXISTS joblinks(job_uuid TEXT PRIMARY KEY,order_uuid TEXT);
-                CREATE TABLE IF NOT EXISTS bridge(id TEXT PRIMARY KEY, data TEXT NOT NULL);
-                CREATE TABLE IF NOT EXISTS receipts(request_key TEXT PRIMARY KEY,payload TEXT NOT NULL,result TEXT NOT NULL);
                 CREATE TABLE IF NOT EXISTS origins(job_uuid TEXT PRIMARY KEY REFERENCES jobs(uuid), source TEXT NOT NULL);
                 CREATE TABLE IF NOT EXISTS provider_dispatch(job_uuid TEXT PRIMARY KEY REFERENCES jobs(uuid),
                     printer_id TEXT NOT NULL,status TEXT NOT NULL,print_name TEXT NOT NULL,
                     bindings TEXT NOT NULL,updated_at TEXT NOT NULL);
                 CREATE TABLE IF NOT EXISTS stockless_print_attempts(
                     job_uuid TEXT PRIMARY KEY REFERENCES jobs(uuid), bindings TEXT NOT NULL);
-                CREATE TABLE IF NOT EXISTS material_profiles(spool_uuid TEXT PRIMARY KEY REFERENCES spools(uuid),
-                    payload TEXT NOT NULL);
-                CREATE TABLE IF NOT EXISTS material_profile_variants(spool_uuid TEXT NOT NULL REFERENCES spools(uuid),
-                    context_key TEXT NOT NULL, payload TEXT NOT NULL, PRIMARY KEY(spool_uuid,context_key));
             ''')
             db.execute('BEGIN IMMEDIATE')
-            from .profiles import backfill_profile_contents
-            backfill_profile_contents(db)
+            existing_tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+            relational_tables = {'account_migrations', 'order_reminder_plans', 'billing_documents',
+                                 'filament_catalog', 'print_restart_reviews'}
+            if 'job_preheat' in existing_tables:
+                relational_tables.add('job_preheat_plans')
+            if not _restore_legacy:
+                location = Path(self.path)
+                # The writer reservation excludes competing migrations. Take the
+                # backup before conversion can spill dirty pages and block its reader.
+                if 'material_schema' not in existing_tables:
+                    if db.execute('SELECT EXISTS(SELECT 1 FROM spools) OR EXISTS(SELECT 1 FROM events)').fetchone()[0]:
+                        backup(location, location.with_name(location.name + '.before-material-journal-' + uuid.uuid4().hex))
+                elif not relational_tables <= existing_tables:
+                    backup(location, location.with_name(location.name + '.before-relational-completion-' + uuid.uuid4().hex))
+            if _restore_legacy or not db.execute("SELECT 1 FROM sqlite_master WHERE name='configuration_records'").fetchone():
+                db.execute(LEGACY_BRIDGE.replace('CREATE TABLE ', 'CREATE TABLE IF NOT EXISTS ', 1))
+            if _restore_legacy:
+                db.execute(LEGACY_RECEIPTS.replace('CREATE TABLE ', 'CREATE TABLE IF NOT EXISTS ', 1))
+            if _restore_legacy:
+                for statement in LEGACY_PROFILES.values():
+                    db.execute(statement)
+            else:
+                migrate_profiles(db)
+                migrate_graph(db)
+                db.execute("CREATE INDEX IF NOT EXISTS native_consumption_events ON native_stock_events(job_id,spool_id) "
+                           "WHERE event_type='consumption' AND delta_mg<0")
+                create_record_schema(db)
+                migrate_events(db)
+                migrate(self, db)
+                migrate_allocations(db)
+                migrate_settlements(db)
+                migrate_dispatch(db)
+                migrate_rolls(db)
+                migrate_order_details(db)
+                migrate_costs(db)
+                if db.execute("SELECT 1 FROM sqlite_master WHERE name='job_preheat'").fetchone():
+                    migrate_preheat(db)
+                migrate_bridge(db)
+                from .reminder_storage import migrate_reminders
+                from .billing_storage import migrate_billing
+                from .filament_catalog_storage import migrate_filament_catalog
+                from .restart_storage import migrate_reviews
+                migrate_reminders(db)
+                migrate_billing(db)
+                migrate_filament_catalog(db)
+                migrate_reviews(db)
+                migrate_receipts(db)
+                migrate_assignments(db)
+                migrate_ams(db)
+                create_account_schema(db)
             for slot in SLOTS:
                 db.execute('INSERT OR IGNORE INTO slots VALUES (?, NULL, 0)', (slot,))
-            validate_deactivation(db, self.active_slots_for(db))
-            if seed_demo and not db.execute('SELECT 1 FROM spools').fetchone():
+            if not _restore_legacy:
+                validate_deactivation(db, self.active_slots_for(db))
+            if seed_demo and not db.execute('SELECT 1 FROM spool_state').fetchone():
                 for index, (material, color) in enumerate((('PLA', '#367AF5'), ('PETG', '#FFFFFF'), ('PLA', '#367AF5'))):
                     ident = str(uuid.uuid5(uuid.NAMESPACE_URL, f'quack-ha-demo/spool/{index}'))
                     data = dict(uuid=ident, manufacturer='Demo manufacturer', product=f'Demo {material} roll {index + 1}',
@@ -93,7 +153,8 @@ class Store(Lifecycle, NativeBridge, Pilot, ExplicitSync, Provider, Consumption)
                                 density_g_cm3=1.24 if material == 'PLA' else 1.27,
                                 material_preset=f'Generic {material} @BBL P2S', preset_revision='installed-local',
                                 bambu_material=f'Bambu {material}', weight_quality='estimated', demo=True)
-                    db.execute('INSERT INTO spools VALUES (?, ?, ?)', (ident, json.dumps(data), 800000))
+                    save_roll(db, ident, data, amount=800000)
+                    target(db, ident, 800000, 'opening', 'estimated')
 
     @property
     def active_slots(self):
@@ -138,7 +199,8 @@ class Store(Lifecycle, NativeBridge, Pilot, ExplicitSync, Provider, Consumption)
             for slot in ADDITIONAL_AMS[index]:
                 db.execute('INSERT OR IGNORE INTO slots VALUES (?, NULL, 0)', (slot,))
                 db.execute('UPDATE slots SET revision=revision+1 WHERE id=?', (slot,))
-            self.event(db, 'ams_topology', units)
+            save_units(db, units)
+            self.event(db, 'ams_topology', {str(index): value for index,value in units.items()})
             return units
 
     @contextmanager
@@ -156,49 +218,59 @@ class Store(Lifecycle, NativeBridge, Pilot, ExplicitSync, Provider, Consumption)
             db.close()
 
     def event(self, db, kind, data):
-        db.execute('INSERT INTO events(kind,data,created_at) VALUES (?,?,?)', (kind, json.dumps(data), now()))
+        append_event(db, kind, data, now())
 
-    def snapshot(self, db=None, *, provider=False):
+    def snapshot(self, db=None, *, provider=False, workspace_stock=False, legacy_stock=False):
         from .rainbow import projected_preview
         with self.connection() if db is None else nullcontext(db) as db:
             if not db.in_transaction:
                 db.execute('BEGIN')
-            job_query = ('SELECT allocations,settlement FROM jobs WHERE settlement IS NULL' if provider
-                         else 'SELECT * FROM jobs ORDER BY created_at DESC')
-            jobs = [dict(row) for row in db.execute(job_query)]
-            edited_states = {} if provider else {
+            short = provider or workspace_stock
+            job_table = 'jobs' if legacy_stock else 'job_state'
+            job_query = (f'SELECT allocations,settlement FROM {job_table} WHERE settlement IS NULL' if short
+                         else f'SELECT * FROM {job_table} ORDER BY created_at DESC')
+            jobs = [] if short and not legacy_stock else [dict(row) for row in db.execute(job_query)]
+            edited_states = {} if short else {
                 data['uuid']: data['state'] for event in db.execute(
-                    "SELECT data FROM events WHERE kind='print_status_edited' ORDER BY id")
-                for data in (json.loads(event['data']),)}
-            reserved = {}
+                    "SELECT id FROM events WHERE kind='print_status_edited' ORDER BY id")
+                for data in (event_details(db, event['id']),)}
+            reserved = {} if legacy_stock else dict(db.execute(
+                'SELECT spool_uuid, SUM(weight_mg) FROM material_reservations GROUP BY spool_uuid').fetchall())
             for job in jobs:
-                if not provider:
+                if not short:
                     source = db.execute('SELECT source FROM origins WHERE job_uuid=?', (job['uuid'],)).fetchone()
                     job['source'] = source['source'] if source else 'simulation'
-                    attempt = db.execute('SELECT bindings FROM stockless_print_attempts WHERE job_uuid=?',(job['uuid'],)).fetchone()
+                    attempt = stockless_details(db, job['uuid'], legacy=legacy_stock)
                     if attempt:
                         job['stockless_attempt'] = True
-                        successor = json.loads(attempt['bindings']).get('successor')
+                        successor = attempt.get('successor')
                         if successor:
                             job['primary_spool_uuid'] = successor['primary_spool_uuid']
                             job['successor_spool_uuid'] = successor['spool_uuid']
                     link=db.execute('SELECT order_uuid FROM joblinks WHERE job_uuid=?',(job['uuid'],)).fetchone()
                     job['customer_order_uuid']=link['order_uuid'] if link else None
                 job['allocations'] = json.loads(job['allocations'])
-                job['settlement'] = json.loads(job['settlement']) if job['settlement'] else None
-                if job['settlement'] is None:
+                if job['settlement'] is not None:
+                    job['settlement'] = json.loads(job['settlement']) if legacy_stock else load_settlement(db, job['uuid'])
+                if legacy_stock and job['settlement'] is None:
                     for allocation in job['allocations']:
-                        key = allocation['spool_uuid']
-                        reserved[key] = reserved.get(key, 0) + allocation['weight_mg']
+                        roll = allocation['spool_uuid']
+                        reserved[roll] = reserved.get(roll, 0) + allocation['weight_mg']
             spools = []
-            for row in db.execute('SELECT * FROM spools ORDER BY rowid'):
-                data = json.loads(row['data'])
+            balances = {} if (legacy_stock or provider) else {row[0]: (row[1], row[2]) for row in db.execute(
+                'SELECT spool_uuid,balance_mg,revision FROM material_balances')}
+            roll_rows = ((row['uuid'], row['remaining_mg'], json.loads(row['data']))
+                         for row in db.execute('SELECT * FROM spools ORDER BY rowid')) if legacy_stock else roll_records(db)
+            for ident, remaining, data in roll_rows:
                 data['rainbow_preview'] = projected_preview(data.get('rainbow_preview'))
-                data.update(remaining_mg=row['remaining_mg'], reserved_mg=reserved.get(row['uuid'], 0))
-                data['available_mg'] = data['remaining_mg'] - data['reserved_mg']
+                data.update(remaining_mg=remaining, reserved_mg=reserved.get(ident, 0))
+                data['available_mg'] = max(0, data['remaining_mg'] - data['reserved_mg'])
+                if not provider:
+                    data['book_balance_mg'], data['stock_revision'] = balances.get(ident, (0, 0))
                 spools.append(data)
             active_slots = self.active_slots_for(db)
-            slots = [dict(db.execute('SELECT * FROM slots WHERE id=?', (slot,)).fetchone()) for slot in active_slots]
+            slot_rows = {row['id']: dict(row) for row in db.execute('SELECT * FROM slots')}
+            slots = [slot_rows[slot] for slot in active_slots]
             from .profiles import attach_profiles
             attach_profiles(db,spools)
             revision=self._revision(db)
@@ -213,6 +285,8 @@ class Store(Lifecycle, NativeBridge, Pilot, ExplicitSync, Provider, Consumption)
             if provider:
                 from .read_api import provider_view
                 return provider_view(result)
+            if workspace_stock:
+                return result
             native=self.project_native(db,spools,jobs,revision)
             # Display corrections must not change the native stock lifecycle:
             # open allocations stay reserved until their consumption is settled.
@@ -229,16 +303,16 @@ class Store(Lifecycle, NativeBridge, Pilot, ExplicitSync, Provider, Consumption)
             raise ValueError('Provide a material preset name or leave it empty for standard selection')
         with self.connection() as db:
             db.execute('BEGIN IMMEDIATE')
-            row = db.execute('SELECT data FROM spools WHERE uuid=?', (spool_uuid,)).fetchone()
+            row = db.execute('SELECT data FROM spool_state WHERE uuid=?', (spool_uuid,)).fetchone()
             if row is None:
                 raise ValueError('Unknown spool')
-            for job in db.execute('SELECT allocations FROM jobs WHERE settlement IS NULL'):
+            for job in db.execute('SELECT allocations FROM job_state WHERE settlement IS NULL'):
                 if any(a['spool_uuid'] == spool_uuid for a in json.loads(job['allocations'])):
                     raise Conflict('Spool has an unsettled job')
             data = json.loads(row['data'])
             data['material_preset'] = material_preset.strip()
             data['profile_unresolved'] = not bool(data['material_preset'])
-            db.execute('UPDATE spools SET data=? WHERE uuid=?', (json.dumps(data), spool_uuid))
+            save_roll(db, spool_uuid, data)
             db.execute('UPDATE slots SET revision=revision+1 WHERE spool_uuid=?', (spool_uuid,))
             self.event(db, 'profile', dict(spool_uuid=spool_uuid, material_preset=material_preset))
             return dict(spool_uuid=spool_uuid, material_preset=material_preset)
@@ -272,14 +346,15 @@ class Store(Lifecycle, NativeBridge, Pilot, ExplicitSync, Provider, Consumption)
                         self.event(db,'observed_provider_start',dict(uuid=job_uuid,provider=provider,identity_quality='dispatch_and_exact_name'))
                     elif not pending or not active:
                         job_uuid = str(uuid.uuid4())
-                        db.execute('INSERT INTO jobs VALUES (?,?,?,?,?,NULL,?,?)',
-                                   (job_uuid, 'observed:' + job_uuid, name, 'printing', '[]', now(), now()))
+                        db.execute('INSERT INTO jobs VALUES (?,?,?,?,?,?)',
+                                   (job_uuid, 'observed:' + job_uuid, name, 'printing', now(), now()))
                         db.execute('INSERT INTO origins VALUES (?,?)', (job_uuid, 'printer_observation'))
                         self.event(db, 'observed_start', dict(uuid=job_uuid, provider=provider, initial_state=state,
                                    identity_quality='lifecycle_only', allocations_known=False))
                 if active and job_uuid is not None:
                     job_state = 'paused' if state == 'pause' else 'printing'
-                    changed = db.execute('UPDATE jobs SET state=?,updated_at=? WHERE uuid=? AND settlement IS NULL AND state!=?',
+                    changed = db.execute('UPDATE jobs SET state=?,updated_at=? WHERE uuid=? AND '
+                                         'NOT EXISTS (SELECT 1 FROM job_settlements WHERE job_uuid=jobs.uuid) AND state!=?',
                                          (job_state, now(), job_uuid, job_state)).rowcount
                     if changed:
                         self.event(db, 'observed_state', dict(uuid=job_uuid, provider=provider, state=job_state))
@@ -291,7 +366,8 @@ class Store(Lifecycle, NativeBridge, Pilot, ExplicitSync, Provider, Consumption)
                 if intent and intent['print_name']==name:
                     self.record_print_progress(db,job_uuid,telemetry)
             if not active and job_uuid is not None:
-                db.execute('UPDATE jobs SET state=?,updated_at=? WHERE uuid=? AND settlement IS NULL', ('needs_review', now(), job_uuid))
+                db.execute('UPDATE jobs SET state=?,updated_at=? WHERE uuid=? AND '
+                           'NOT EXISTS (SELECT 1 FROM job_settlements WHERE job_uuid=jobs.uuid)', ('needs_review', now(), job_uuid))
                 self.event(db, 'observed_terminal', dict(uuid=job_uuid, provider=provider, outcome=state,
                            consumption_quality='unknown'))
                 if state=='finish':self._settle_provider_finish(db,job_uuid,name)
@@ -313,13 +389,13 @@ class Store(Lifecycle, NativeBridge, Pilot, ExplicitSync, Provider, Consumption)
             current = db.execute('SELECT * FROM slots WHERE id=?', (slot,)).fetchone()
             if current['revision'] != revision:
                 raise Conflict('Assignment changed; refresh before retrying')
-            if spool_uuid is not None and not db.execute('SELECT 1 FROM spools WHERE uuid=?', (spool_uuid,)).fetchone():
+            if spool_uuid is not None and not db.execute('SELECT 1 FROM spool_state WHERE uuid=?', (spool_uuid,)).fetchone():
                 raise Conflict('Unknown roll UUID; register the roll before assigning')
             if spool_uuid is not None:
-                roll=db.execute('SELECT data,remaining_mg FROM spools WHERE uuid=?',(spool_uuid,)).fetchone()
+                roll=db.execute('SELECT data,remaining_mg FROM spool_state WHERE uuid=?',(spool_uuid,)).fetchone()
                 if json.loads(roll['data']).get('status')=='archived': raise Conflict('Archived roll UUID; restore it explicitly before assigning')
                 if roll['remaining_mg']==0: raise Conflict('Roll is empty; select another roll or reconcile weight')
-            for job in db.execute('SELECT allocations FROM jobs WHERE settlement IS NULL'):
+            for job in db.execute('SELECT allocations FROM job_state WHERE settlement IS NULL'):
                 if any(a['slot'] == slot for a in json.loads(job['allocations'])):
                     raise Conflict('Slot has an unsettled job; reconcile it first')
             if spool_uuid is not None and db.execute('SELECT 1 FROM slots WHERE spool_uuid=? AND id<>?', (spool_uuid, slot)).fetchone():
@@ -344,10 +420,10 @@ class Store(Lifecycle, NativeBridge, Pilot, ExplicitSync, Provider, Consumption)
         with self.connection() as db:
             db.execute('BEGIN IMMEDIATE')
             if customer_order_uuid:
-                bridge=db.execute("SELECT data FROM bridge WHERE id='native'").fetchone()
-                orders=json.loads(bridge['data'])['tables']['customer_orders'] if bridge else []
+                bridge=load_graph(db)
+                orders=bridge['tables']['customer_orders'] if bridge else []
                 if not any(o['id']==customer_order_uuid and not o.get('archived') for o in orders): raise ValueError('Unknown or archived customer order')
-            existing = db.execute('SELECT * FROM jobs WHERE request_key=?', (request_key,)).fetchone()
+            existing = db.execute('SELECT * FROM job_state WHERE request_key=?', (request_key,)).fetchone()
             if existing:
                 previous = json.loads(existing['allocations'])
                 request = [{'slot': a['slot'], 'weight_mg': a['weight_mg']} for a in previous]
@@ -368,8 +444,8 @@ class Store(Lifecycle, NativeBridge, Pilot, ExplicitSync, Provider, Consumption)
                 row = db.execute('SELECT * FROM slots WHERE id=?', (slot,)).fetchone()
                 if row is None or row['spool_uuid'] is None:
                     raise Conflict('Slot is not assigned')
-                stock = db.execute('SELECT * FROM spools WHERE uuid=?', (row['spool_uuid'],)).fetchone()
-                reserved = sum(a['weight_mg'] for job in db.execute('SELECT allocations FROM jobs WHERE settlement IS NULL')
+                stock = db.execute('SELECT * FROM spool_state WHERE uuid=?', (row['spool_uuid'],)).fetchone()
+                reserved = sum(a['weight_mg'] for job in db.execute('SELECT allocations FROM job_state WHERE settlement IS NULL')
                                for a in json.loads(job['allocations']) if a['spool_uuid'] == row['spool_uuid'])
                 if amount > stock['remaining_mg'] - reserved:
                     raise Conflict('Insufficient available filament')
@@ -378,8 +454,9 @@ class Store(Lifecycle, NativeBridge, Pilot, ExplicitSync, Provider, Consumption)
                 mapped.append(dict(slot=slot, spool_uuid=row['spool_uuid'], binding_revision=row['revision'],
                                    weight_mg=amount, material_preset=data['material_preset'], color=data['color']))
             ident = str(uuid.uuid4())
-            db.execute('INSERT INTO jobs VALUES (?,?,?,?,?,NULL,?,?)',
-                       (ident, request_key, name, 'printing', json.dumps(mapped), now(), now()))
+            db.execute('INSERT INTO jobs VALUES (?,?,?,?,?,?)',
+                       (ident, request_key, name, 'printing', now(), now()))
+            save_allocations(db, ident, mapped)
             if customer_order_uuid: db.execute('INSERT INTO joblinks VALUES (?,?)',(ident,customer_order_uuid))
             self.event(db, 'job_start', dict(uuid=ident, allocations=mapped))
             return dict(uuid=ident, state='printing')
@@ -389,7 +466,7 @@ class Store(Lifecycle, NativeBridge, Pilot, ExplicitSync, Provider, Consumption)
             raise ValueError('Invalid outcome or measurement quality')
         with self.connection() as db:
             db.execute('BEGIN IMMEDIATE')
-            job = db.execute('SELECT * FROM jobs WHERE uuid=?', (job_uuid,)).fetchone()
+            job = db.execute('SELECT * FROM job_state WHERE uuid=?', (job_uuid,)).fetchone()
             if job is None:
                 raise ValueError('Unknown job UUID')
             allocations = json.loads(job['allocations'])
@@ -408,34 +485,33 @@ class Store(Lifecycle, NativeBridge, Pilot, ExplicitSync, Provider, Consumption)
             if set(consumption) != keys or not keys:
                 raise ValueError('Consumption must cover exactly the allocated spools')
             consumption = {key: weight(value) for key, value in consumption.items()}
-            settlement = json.dumps(dict(outcome=outcome, quality=quality, consumption=consumption), sort_keys=True)
+            settlement = dict(outcome=outcome, quality=quality, consumption=consumption)
             if job['settlement']:
-                if settlement != job['settlement']:
+                if settlement != load_settlement(db, job_uuid):
                     raise Conflict('Job was already settled with different quantities')
                 return dict(uuid=job_uuid, state=job['state'])
-            for key, value in consumption.items():
-                row = db.execute('SELECT remaining_mg FROM spools WHERE uuid=?', (key,)).fetchone()
-                if value > row['remaining_mg']:
-                    raise Conflict('Consumption exceeds remaining stock; reconcile measurement')
-                other_reserved = sum(a['weight_mg'] for other in db.execute(
-                    'SELECT allocations FROM jobs WHERE settlement IS NULL AND uuid<>?', (job_uuid,))
-                    for a in json.loads(other['allocations']) if a['spool_uuid'] == key)
-                if value > row['remaining_mg'] - other_reserved:
-                    raise Conflict('Consumption conflicts with other reservations; reconcile before settling')
-                db.execute('UPDATE spools SET remaining_mg=remaining_mg-? WHERE uuid=?', (value, key))
-                material=db.execute('SELECT data,remaining_mg FROM spools WHERE uuid=?',(key,)).fetchone()
+            book_consumption(db, job_uuid, json.loads(job['allocations']), consumption, quality)
+            for key in consumption:
+                material=db.execute('SELECT data,remaining_mg FROM spool_state WHERE uuid=?',(key,)).fetchone()
                 metadata=json.loads(material['data']); metadata['weight_quality']=quality
                 if material['remaining_mg']==0: metadata['status']='empty'
-                db.execute('UPDATE spools SET data=? WHERE uuid=?',(json.dumps(metadata),key))
-            db.execute('UPDATE jobs SET state=?,settlement=?,updated_at=? WHERE uuid=?',
-                       (outcome, settlement, now(), job_uuid))
-            self.event(db, 'job_settlement', dict(uuid=job_uuid, settlement=json.loads(settlement)))
+                save_roll(db, key, metadata)
+            db.execute('UPDATE jobs SET state=?,updated_at=? WHERE uuid=?', (outcome, now(), job_uuid))
+            save_settlement(db, job_uuid, settlement)
+            self.event(db, 'job_settlement', dict(uuid=job_uuid, settlement=settlement))
             return dict(uuid=job_uuid, state=outcome)
 
     def dispatch(self, action, data):
         if not isinstance(data, dict):
             raise ValueError('Request must be an object')
         if action == 'customer': return self.manage_record('customer',data)
+        if action == 'quick_order': return self.manage_record('order', data, quick=True)
+        if action == 'order_status':
+            from .order_status import save_order_status
+            return save_order_status(self, data)
+        if action == 'order_reminder_schedule':
+            from .order_reminders import save_reminder_schedule
+            return save_reminder_schedule(self, data)
         if action == 'order': return self.manage_record('order',data) if self.settings.get('mode') in ('pilot','release') else self.order_action(data)
         if action in ('job_order','create_invoice'):
             from .accounting import job_order, create_invoice
@@ -474,6 +550,9 @@ class Store(Lifecycle, NativeBridge, Pilot, ExplicitSync, Provider, Consumption)
         if action == 'provider_apply': return self.provider_apply(data)
         if action == 'provider_delta': return self.provider_delta(data)
         if action == 'provider_job': return self.provider_job(data)
+        if action == 'profile_variant':
+            from .profiles import manage_profile_variant
+            return manage_profile_variant(self, data)
         if action == 'profile':
             return self.set_profile(data['spool_uuid'], data['material_preset'])
         if action == 'assign':

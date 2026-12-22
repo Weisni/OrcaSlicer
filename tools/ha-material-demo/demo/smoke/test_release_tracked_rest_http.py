@@ -47,6 +47,10 @@ async def integration(root, views):
         async_add_executor_job=execute,
         bus=SimpleNamespace(async_listen_once=lambda *args:None),
     )
+    notifications = SimpleNamespace(async_create=lambda *args, **kwargs: None, async_dismiss=lambda *args: None)
+    sys.modules["homeassistant.exceptions"] = SimpleNamespace(HomeAssistantError=RuntimeError)
+    sys.modules["homeassistant.components"] = SimpleNamespace(persistent_notification=notifications)
+    sys.modules["homeassistant.components.persistent_notification"] = notifications
     modules={
         "homeassistant":ModuleType("homeassistant"),
         "homeassistant.components":ModuleType("homeassistant.components"),

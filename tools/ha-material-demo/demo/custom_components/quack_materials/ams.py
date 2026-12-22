@@ -3,6 +3,7 @@
 import asyncio
 import re
 
+from .access import manage_inventory
 from .store import Conflict
 from .topology import ADDITIONAL_AMS, AMS_FOR_SLOT
 
@@ -116,14 +117,14 @@ def register_ams_view(hass, coordinator, on_change):
 
         async def get(self, request):
             user = request.get('hass_user')
-            if not user or not user.is_admin:
-                return self.json({'error': 'Nur HA-Administratoren können AMS-Geräte verwalten.'}, status_code=403)
+            if not manage_inventory(user, topology.store.settings):
+                return self.json({'error': 'Keine Berechtigung zur AMS-Verwaltung.'}, status_code=403)
             return self.json(await topology.inventory())
 
         async def post(self, request):
             user = request.get('hass_user')
-            if not user or not user.is_admin:
-                return self.json({'error': 'Nur HA-Administratoren können AMS-Geräte verwalten.'}, status_code=403)
+            if not manage_inventory(user, topology.store.settings):
+                return self.json({'error': 'Keine Berechtigung zur AMS-Verwaltung.'}, status_code=403)
             try:
                 length = getattr(request, 'content_length', None)
                 if length is None or not 0 < length <= 512:

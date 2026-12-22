@@ -73,7 +73,7 @@ def run(base,store,stalled,release):
     assert not any(j["uuid"]==job for j in after["jobs"])
     print("401/403 before mutation: no job, receipt, stock change or reservation.")
     with store.connection() as db:
-        assert not db.execute("select 1 from receipts where request_key=?",(delta["request_key"],)).fetchone()
+        assert not db.execute("select 1 from operation_receipts where request_key=?",(delta["request_key"],)).fetchone()
 
     # Authenticated stock reservation commits, but the client never receives the response.
     job,delta=create("Cancel before physical send",19795)
@@ -129,7 +129,7 @@ def run(base,store,stalled,release):
     assert conflict["error"]=="Selected provider row changed; refresh before editing"
     assert stock(snap())==(899095,100,898995)
     with store.connection() as db:
-        assert not db.execute("select 1 from receipts where request_key=?",(stale["request_key"],)).fetchone()
+        assert not db.execute("select 1 from operation_receipts where request_key=?",(stale["request_key"],)).fetchone()
     refreshed=discard(j1,f"cas-changed-row:r{snap()['revision']}")
     timed_post(DELTA,refreshed)
     assert stock(snap())==start

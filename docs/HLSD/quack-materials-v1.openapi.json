@@ -276,6 +276,18 @@
     }
   },
   "paths": {
+    "/profiles/variants": {
+      "post": {
+        "summary": "Save or remove an exact roll profile variant with revision and digest checks",
+        "operationId": "manageProfileVariant",
+        "responses": {
+          "200": {"description": "Variant saved or removed"},
+          "400": {"description": "Invalid profile or context"},
+          "403": {"description": "Inventory management permission required"},
+          "409": {"description": "Refresh the roll and review again"}
+        }
+      }
+    },
     "/loading-recipes": {
       "post": {
         "summary": "Plan AMS placement, read progress or confirm a physical roll",

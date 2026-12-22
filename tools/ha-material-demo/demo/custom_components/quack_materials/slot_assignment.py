@@ -5,6 +5,11 @@ import json
 import re
 import time
 
+from .assignment_storage import (assignments, create_assignment, delete_metadata, list_metadata,
+                                 read_assignment, save_assignment as persist_assignment,
+                                 save_metadata as persist_metadata)
+from .receipts import digest
+from .event_storage import event_details
 from .store import Conflict, SLOTS, now
 from .topology import SUPPORTED_SLOTS
 
@@ -97,21 +102,18 @@ class AssignmentCoordinator:
         self.timeout, self.interval = timeout, interval
         self.lock = asyncio.Lock()
         self.presence_events = {}
+        self.active_background = set()
 
     def initialize(self):
-        with self.store.connection() as db:
-            db.execute('''CREATE TABLE IF NOT EXISTS printer_assignments
-                (request_key TEXT PRIMARY KEY, request TEXT NOT NULL, operation TEXT NOT NULL)''')
-            db.execute('''CREATE TABLE IF NOT EXISTS printer_metadata_sync
-                (slot TEXT PRIMARY KEY, operation TEXT NOT NULL)''')
+        # The store owns schema migration before a printer adapter is created.
+        return None
 
     def pending(self):
-        self.initialize()
         with self.store.connection() as db:
-            for row in db.execute('SELECT operation FROM printer_assignments ORDER BY rowid DESC'):
-                operation = json.loads(row[0])
-                if operation['status'] == 'pending':
-                    return operation
+            operations = assignments(db, pending=True)
+            if operations:
+                operation = operations[0]
+                return dict(operation, processing=operation['request_key'] in self.active_background)
         return None
 
     @staticmethod
@@ -131,27 +133,24 @@ class AssignmentCoordinator:
         return data
 
     def existing(self, request):
-        self.initialize()
         with self.store.connection() as db:
-            row = db.execute('SELECT request,operation FROM printer_assignments WHERE request_key=?', (request['request_key'],)).fetchone()
+            row = read_assignment(db, request['request_key'])
             if row:
-                if row['request'] != json.dumps(request, sort_keys=True):
+                if row[0] != digest(json.dumps(request, sort_keys=True)):
                     raise Conflict('Operation ID already belongs to a different assignment')
-                return json.loads(row['operation'])
+                return row[1]
         return None
 
-    def prepare(self, request):
-        self.initialize()
+    def prepare(self, request, deferred=False):
         encoded = json.dumps(request, sort_keys=True)
         with self.store.connection() as db:
             db.execute('BEGIN IMMEDIATE')
-            previous = db.execute('SELECT request,operation FROM printer_assignments WHERE request_key=?',
-                                  (request['request_key'],)).fetchone()
+            previous = read_assignment(db, request['request_key'])
             if previous:
-                if previous['request'] != encoded:
+                if previous[0] != digest(encoded):
                     raise Conflict('Operation ID already belongs to a different assignment')
-                return json.loads(previous['operation']), False
-            if any(json.loads(row[0])['status'] == 'pending' for row in db.execute('SELECT operation FROM printer_assignments')):
+                return previous[1], False
+            if assignments(db, pending=True):
                 raise Conflict('Resolve the pending printer assignment first')
             snapshot = self.store.snapshot(db)
             if snapshot['revision'] != request['inventory_revision']:
@@ -163,8 +162,9 @@ class AssignmentCoordinator:
             payload = printer_payload(roll, request['slot'], self.config)
             operation = dict(request, status='pending', payload=payload, created_at=now(),
                              message='Waiting for printer state confirmation')
-            db.execute('INSERT INTO printer_assignments VALUES (?,?,?)',
-                       (request['request_key'], encoded, json.dumps(operation)))
+            if deferred:
+                operation['deferred_confirmation'] = True
+            create_assignment(db, encoded, operation)
             return operation, True
 
     def finish(self, operation, state):
@@ -175,8 +175,7 @@ class AssignmentCoordinator:
             result = dict(operation, status='confirmed', confirmed_at=now(), **color_result(state, operation['payload']))
             result['message'] = ('Material and HA assignment confirmed; printer reports an approximate color.'
                                  if result['color_status'] != 'exact' else 'Printer state and HA assignment confirmed')
-            db.execute('UPDATE printer_assignments SET operation=? WHERE request_key=?',
-                       (json.dumps(result), operation['request_key']))
+            persist_assignment(db, result)
             # The assignment already sent this desired payload; background refresh must not send it again.
             metadata = self.metadata_desired(self.store.snapshot(db), operation['slot'])
             self.save_metadata(dict(metadata, **{k:v for k,v in result.items()
@@ -185,8 +184,34 @@ class AssignmentCoordinator:
 
     def save_assignment(self, operation):
         with self.store.connection() as db:
-            db.execute('UPDATE printer_assignments SET operation=? WHERE request_key=?',
-                       (json.dumps(operation), operation['request_key']))
+            persist_assignment(db, operation)
+
+    def record_confirmation_failure(self, operation, notify):
+        with self.store.connection() as db:
+            db.execute('BEGIN IMMEDIATE')
+            row = read_assignment(db, operation['request_key'])
+            if row is None:
+                return operation, False
+            current = row[1]
+            if (current['status'] != 'pending' or
+                    current.get('attempted_at') != operation.get('attempted_at')):
+                return current, False
+            send_push = notify and not current.get('failure_notification_claimed')
+            updated = dict(current, confirmation_failed=True, message=operation['message'])
+            if send_push:
+                updated['failure_notification_claimed'] = True
+            persist_assignment(db, updated)
+            return updated, send_push
+
+    def review_interrupted(self):
+        # A previous HA process might have sent the command before stopping.
+        # Never resume transmission automatically. Explicit status checks can
+        # reconcile a late printer report against this durable receipt.
+        operation = self.pending()
+        if operation and operation.get('deferred_confirmation') and not operation.get('confirmation_failed'):
+            operation['message'] = ('Home Assistant was restarted before confirmation. '
+                                    'Check the printer state before retrying.')
+            self.record_confirmation_failure(operation, False)
 
     def validate_operation(self, operation, db=None):
         removal = self.presence_events.get(operation['slot'])
@@ -213,8 +238,7 @@ class AssignmentCoordinator:
             # Terminalize without touching that newer empty binding.
             result = dict(operation, status='cancelled', cancelled_at=now(),
                           message='HA slot cleared. Printer material is unverified; select and confirm a stock roll before use.')
-            db.execute('UPDATE printer_assignments SET operation=? WHERE request_key=?',
-                       (json.dumps(result), operation['request_key']))
+            persist_assignment(db, result)
             self.store.event(db, 'printer_assignment_cancelled', dict(slot=operation['slot'], request_key=operation['request_key']))
             return result
 
@@ -228,7 +252,7 @@ class AssignmentCoordinator:
         if slot != 'EXT' and state.get('empty') is not False:
             raise Conflict('Insert a physical roll into this AMS slot before assigning it')
 
-    async def assign(self, request):
+    async def assign(self, request, *, on_accepted=None):
         data = self.request_fields(request)
         if data['slot'] not in self.config['slots']:raise Conflict('Printer slot is disabled')
         async with self.lock:
@@ -242,7 +266,9 @@ class AssignmentCoordinator:
                     raise Conflict('Printer must be idle before clearing its HA assignment')
                 return await self.executor(self.cancel, operation)
             self.check_device(data['slot'])
-            operation, created = await self.executor(self.prepare, data)
+            operation, created = await self.executor(self.prepare, data, on_accepted is not None)
+            if on_accepted is not None:
+                on_accepted(operation)
             await self.executor(self.validate_operation, operation)
             self.check_device(data['slot'])
             # Repeated POSTs only reconcile. Resending requires an explicit Retry.
@@ -295,16 +321,15 @@ class AssignmentCoordinator:
             current = db.execute('SELECT * FROM slots WHERE id=?', (binding['id'],)).fetchone()
             if current['revision'] != binding['revision'] or current['spool_uuid'] != binding['spool_uuid']:
                 raise Conflict('Slot changed during physical presence reconciliation')
-            pending = [json.loads(row[0]) for row in db.execute('SELECT operation FROM printer_assignments')
-                       if json.loads(row[0]).get('status') == 'pending' and json.loads(row[0]).get('slot') == binding['id']]
+            pending = assignments(db, pending=True, slot=binding['id'])
             received = state.get('received_at')
             if received:
                 # An empty event can wait behind a network acknowledgement. Never
                 # apply it to a user's newer explicit assignment or pending review.
                 if any(op['created_at'] >= received for op in pending):
                     return False
-                for row in db.execute("SELECT data FROM events WHERE kind='assignment' AND created_at>=?", (received,)):
-                    if json.loads(row[0]).get('slot') == binding['id']:
+                for row in db.execute("SELECT id FROM events WHERE kind='assignment' AND created_at>=?", (received,)):
+                    if event_details(db, row[0]).get('slot') == binding['id']:
                         return False
             if not current['spool_uuid'] and not pending:
                 return False
@@ -315,9 +340,8 @@ class AssignmentCoordinator:
             for operation in pending:
                 result = dict(operation, status='cancelled', cancelled_at=now(),
                     message='Physical AMS slot is empty. Select the installed roll before use.')
-                db.execute('UPDATE printer_assignments SET operation=? WHERE request_key=?',
-                           (json.dumps(result), operation['request_key']))
-            db.execute('DELETE FROM printer_metadata_sync WHERE slot=?', (binding['id'],))
+                persist_assignment(db, result)
+            delete_metadata(db, binding['id'])
             self.store.event(db, 'physical_slot_empty', dict(slot=binding['id'],
                 spool_uuid=binding['spool_uuid'], observed_at=state.get('observed_at')))
             return True
@@ -360,7 +384,7 @@ class AssignmentCoordinator:
     def metadata_status(self):
         self.initialize()
         with self.store.connection() as db:
-            return {row['slot']:json.loads(row['operation']) for row in db.execute('SELECT * FROM printer_metadata_sync')}
+            return list_metadata(db)
 
     def save_metadata(self, operation, db=None):
         if db is None:
@@ -370,16 +394,15 @@ class AssignmentCoordinator:
                 if any(current[k] != operation[k] for k in ('fingerprint', 'revision')):
                     raise Conflict('HA slot changed during metadata synchronization')
                 return self.save_metadata(operation, connection)
-        db.execute('INSERT INTO printer_metadata_sync VALUES (?,?) ON CONFLICT(slot) DO UPDATE SET operation=excluded.operation',
-                   (operation['slot'], json.dumps(operation)))
+        persist_metadata(db, operation)
 
     def defer_metadata(self, operation):
         # Definitely no service call was made. Clear the attempt marker even if a
         # newly reserved job prevents ordinary metadata validation at this moment.
         with self.store.connection() as db:
             db.execute('BEGIN IMMEDIATE')
-            row = db.execute('SELECT operation FROM printer_metadata_sync WHERE slot=?', (operation['slot'],)).fetchone()
-            if row and json.loads(row['operation']) == operation:
+            row = list_metadata(db).get(operation['slot'])
+            if row == operation:
                 self.save_metadata(dict(operation, status='deferred', attempted_at=None, observed_before=None,
                     message='Metadata has not been sent; waiting for an idle, unchanged slot.'), db)
 

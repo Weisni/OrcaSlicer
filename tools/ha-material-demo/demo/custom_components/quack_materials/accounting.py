@@ -4,7 +4,9 @@ import json
 import uuid
 from datetime import date
 
+from .receipt_storage import insert_receipt, read_receipt
 from .native_bridge import stamp, booked_material_cost
+from .billing_storage import all_invoices, read_defaults, read_document, write_defaults, write_document
 from .receipts import canonical_request, digest, matches
 
 CATEGORIES=('material','electricity','machine_wear','maintenance','repair_reserve','design','other')
@@ -105,7 +107,7 @@ def invoice_lines(order,jobs,allocations,summary,extra_costs=None):
 
 
 class _Accounting:
-    def __init__(self,store,db):
+    def __init__(self,store,db,*,summaries_only=False):
         self.db=db
         self.snapshot=store.snapshot(db);self.revision=self.snapshot['revision']
         tables=self.snapshot['native_bundle']['tables']
@@ -127,9 +129,9 @@ class _Accounting:
             self.allocations.setdefault(row['job_id'],[]).append(row)
         for row in self.jobs.values():self.jobs_by_order.setdefault(row.get('customer_order_id'),[]).append(row)
         settings=tables['inventory_settings'];self.currency=settings[0]['currency'] if settings else 'EUR'
-        self.invoices=[json.loads(r['data']) for r in db.execute("SELECT data FROM bridge WHERE id LIKE 'invoice:%' ORDER BY rowid")]
-        defaults=db.execute("SELECT data FROM bridge WHERE id='invoice_defaults'").fetchone()
-        self.defaults=json.loads(defaults['data']) if defaults else {}
+        if not summaries_only:
+            self.invoices=all_invoices(db)
+            self.defaults=read_defaults(db)
 
     def job(self,ident):
         row=self.jobs[ident];canonical=self.canonical_jobs.get(ident,{})
@@ -165,17 +167,31 @@ class _Accounting:
 
 def accounting(store,query):
     from .store import Conflict
-    if set(query)-{'job_uuid','order_uuid','customer_uuid','invoice_uuid'} or len(query)>1:raise ValueError('Select one accounting record')
+    if set(query)-{'job_uuid','order_uuid','customer_uuid','invoice_uuid','list'} or len(query)>1:raise ValueError('Select one accounting record')
+    if 'list' in query and query['list'] != 'orders':raise ValueError('Select an accounting list')
     with store.connection() as db:
         db.execute('BEGIN')
         if 'invoice_uuid' in query:
             from .provider import identity
-            row=db.execute('SELECT data FROM bridge WHERE id=?',('invoice:'+identity(query['invoice_uuid']),)).fetchone()
-            if not row:raise ValueError('Unknown invoice')
-            return json.loads(row['data'])
+            invoice=read_document(db, 'invoice', identity(query['invoice_uuid']))
+            if invoice is None:raise ValueError('Unknown invoice')
+            return invoice
+        if query.get('list') == 'orders':
+            view = _Accounting(store, db, summaries_only=True)
+            summaries = []
+            for ident, order in view.orders.items():
+                try:
+                    summary = order_summary(order, view.jobs_by_order.get(ident, []), view.allocations)
+                    summaries.append({'uuid': ident, 'summary': summary})
+                except (Conflict, ValueError) as error:
+                    summaries.append({'uuid': ident, 'summary': None, 'error': str(error)})
+            return {'revision': view.revision, 'orders': summaries}
         view=_Accounting(store,db)
         if 'job_uuid' in query:return dict(revision=view.revision,scope='job',**view.job(query['job_uuid']))
-        if 'order_uuid' in query:return view.order(query['order_uuid'])
+        if 'order_uuid' in query:
+            from .order_intake import order_intake_details
+            ident = query['order_uuid']
+            return dict(view.order(ident), intake=order_intake_details(db, ident))
         if 'customer_uuid' in query:return view.customer(query['customer_uuid'])
         result=dict(revision=view.revision,jobs=[],orders=[],customers=[])
         for target,records,build in (('jobs',view.jobs,view.job),('orders',view.orders,view.order),('customers',view.customers,view.customer)):
@@ -204,10 +220,10 @@ def job_order(store,request):
     fingerprint=canonical_request('job_order',request)
     with store.connection() as db:
         db.execute('BEGIN IMMEDIATE')
-        prior=db.execute('SELECT * FROM receipts WHERE request_key=?',(request['request_key'],)).fetchone()
+        prior=read_receipt(db, request['request_key'])
         if prior:
             if not matches(prior['payload'],fingerprint):raise Conflict('Accounting request key reused')
-            return json.loads(prior['result'])
+            return prior['result']
         if request['revision']!=store._revision(db):raise Conflict('HA changed; reload before changing the order')
         bundle=store.snapshot(db)['native_bundle'];before=indexed(copy.deepcopy(bundle),max_rows=None)
         job=next((j for j in bundle['tables']['print_jobs'] if j['id']==request['job_uuid']),None)
@@ -223,7 +239,7 @@ def job_order(store,request):
             store._commit_provider_graph(db,before,bundle)
             store.event(db,'job_order',dict(job_uuid=job['id'],previous_order_uuid=previous,customer_order_uuid=target))
         result=dict(job_uuid=job['id'],customer_order_uuid=target,revision=store._revision(db))
-        db.execute('INSERT INTO receipts VALUES (?,?,?)',(request['request_key'],digest(fingerprint),json.dumps(result)))
+        insert_receipt(db, request['request_key'], digest(fingerprint), result)
         return result
 
 
@@ -253,11 +269,11 @@ def create_invoice(store,request):
     details=_details(request['details']);fingerprint=canonical_request('create_invoice',request)
     with store.connection() as db:
         db.execute('BEGIN IMMEDIATE')
-        prior=db.execute('SELECT * FROM receipts WHERE request_key=?',(request['request_key'],)).fetchone()
+        prior=read_receipt(db, request['request_key'])
         if prior:
             if not matches(prior['payload'],fingerprint):raise Conflict('Invoice request key reused')
-            ident=json.loads(prior['result'])['invoice_uuid']
-            return json.loads(db.execute('SELECT data FROM bridge WHERE id=?',('invoice:'+ident,)).fetchone()['data'])
+            ident=prior['result']['invoice_uuid']
+            return read_document(db, 'invoice', ident)
         if request['revision']!=store._revision(db):raise Conflict('HA changed; reload before creating the invoice')
         view=_Accounting(store,db)
         if any(i['details']['invoice_number']==details['invoice_number'] for i in view.invoices):raise Conflict('Invoice number already exists')
@@ -271,8 +287,8 @@ def create_invoice(store,request):
             currency=selected['summary']['currency'],lines=lines,jobs=selected['jobs'],
             totals=dict(internal_cost_micros=_money(sum(line['internal_amount_micros'] for line in lines)),
                         net_micros=net,tax_micros=tax,gross_micros=_money(net+tax)))
-        db.execute('INSERT INTO bridge VALUES (?,?)',('invoice:'+ident,json.dumps(result)))
+        write_document(db, 'invoice', ident, result)
         defaults={key:details[key] for key in ('seller_name','seller_address','seller_contact','tax_identifier','small_business','vat_basis_points')}
-        db.execute("INSERT INTO bridge VALUES ('invoice_defaults',?) ON CONFLICT(id) DO UPDATE SET data=excluded.data",(json.dumps(defaults),))
-        db.execute('INSERT INTO receipts VALUES (?,?,?)',(request['request_key'],digest(fingerprint),json.dumps(dict(invoice_uuid=ident))))
+        write_defaults(db, defaults)
+        insert_receipt(db, request['request_key'], digest(fingerprint), dict(invoice_uuid=ident))
         return result

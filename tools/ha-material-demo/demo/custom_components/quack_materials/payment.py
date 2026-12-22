@@ -1,13 +1,15 @@
 """Record current order costs as paid and archive without formal invoice fields."""
 import copy
 import json
+from .receipt_storage import insert_receipt, read_receipt
+from .native_graph import load_graph, save_graph
 from .native_bridge import stamp
 from .receipts import canonical_request,digest,matches
+from .billing_storage import read_document, write_document
 
 
 def read_payment(db,ident):
-    row=db.execute('SELECT data FROM bridge WHERE id=?',('order-payment:'+ident,)).fetchone()
-    return json.loads(row['data']) if row else None
+    return read_document(db, 'payment', ident)
 
 
 def mark_order_paid(store,request):
@@ -17,10 +19,10 @@ def mark_order_paid(store,request):
     fingerprint=canonical_request('order_paid',request);key=request['request_key'];ident=request['order_uuid']
     with store.connection() as db:
         db.execute('BEGIN IMMEDIATE')
-        receipt=db.execute('SELECT * FROM receipts WHERE request_key=?',(key,)).fetchone()
+        receipt=read_receipt(db, key)
         if receipt:
             if not matches(receipt['payload'],fingerprint):raise Conflict('Payment request key reused')
-            return json.loads(receipt['result'])
+            return receipt['result']
         if request['revision']!=store._revision(db):raise Conflict('Costs changed; reopen the cost statement before marking paid')
         view=_Accounting(store,db)
         if ident not in view.orders:raise ValueError('Unknown order')
@@ -35,13 +37,13 @@ def mark_order_paid(store,request):
             customer_uuid=selected['customer']['id'],customer_name=selected['customer']['name'],
             currency=selected['summary']['currency'],amount_micros=amount,paid_at=stamp(),
             summary=copy.deepcopy(selected['summary']),lines=copy.deepcopy(selected['invoice_lines']))
-        row=db.execute("SELECT data FROM bridge WHERE id='native'").fetchone()
-        bundle=json.loads(row['data'])
+        row=load_graph(db)
+        bundle=row
         order=next(o for o in bundle['tables']['customer_orders'] if o['id']==ident)
         order.update(archived=1,updated_at=payment['paid_at'])
-        db.execute("UPDATE bridge SET data=? WHERE id='native'",(json.dumps(bundle),))
-        db.execute('INSERT INTO bridge VALUES (?,?)',('order-payment:'+ident,json.dumps(payment)))
+        save_graph(db, bundle)
+        write_document(db, 'payment', ident, payment)
         store.event(db,'order_paid',dict(order_uuid=ident,amount_micros=amount,currency=payment['currency'],archived=True))
         result=dict(accepted=True,order_uuid=ident,archived=True,payment=payment,revision=store._revision(db))
-        db.execute('INSERT INTO receipts VALUES (?,?,?)',(key,digest(fingerprint),json.dumps(result)))
+        insert_receipt(db, key, digest(fingerprint), result)
         return result

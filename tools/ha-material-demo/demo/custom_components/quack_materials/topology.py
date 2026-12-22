@@ -1,5 +1,7 @@
 """Slot identities shared by HA inventory and QuackSlicer for the paired P2S."""
 import json
+from .ams_storage import load_units
+from .event_storage import event_details
 import re
 
 SLOTS = ('A1', 'A2', 'A3', 'A4', 'HT1', 'EXT')
@@ -40,10 +42,12 @@ def validate_ams_record(index, record):
 
 
 def managed_ams(db):
-    row = db.execute("SELECT data FROM events WHERE kind='ams_topology' ORDER BY id DESC LIMIT 1").fetchone()
+    if db.execute("SELECT 1 FROM sqlite_master WHERE name='managed_ams_units'").fetchone():
+        return load_units(db)
+    row = db.execute("SELECT id FROM events WHERE kind='ams_topology' ORDER BY id DESC LIMIT 1").fetchone()
     if row is None:
         return {}
-    units = {int(index): record for index, record in json.loads(row['data']).items()}
+    units = {int(index): record for index, record in event_details(db, row['id']).items()}
     for index, record in units.items():
         if record is None:
             raise ValueError('Incomplete persisted AMS topology')
@@ -62,21 +66,20 @@ def validate_deactivation(db, active):
     if not disabled:return
     if any(row['id'] in disabled for row in db.execute('SELECT id FROM slots WHERE spool_uuid IS NOT NULL')):
         raise ValueError('Unassign occupied slots before disabling them')
-    if any(a.get('slot') in disabled for row in db.execute('SELECT allocations FROM jobs WHERE settlement IS NULL')
+    if any(a.get('slot') in disabled for row in db.execute('SELECT allocations FROM job_state WHERE settlement IS NULL')
            for a in json.loads(row['allocations'])):
         raise ValueError('Settle reserved slot jobs before disabling them')
     tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
     if 'stockless_print_attempts' in tables:
-        pending = db.execute('SELECT bindings FROM stockless_print_attempts JOIN jobs ON jobs.uuid=job_uuid '
-                             'WHERE jobs.settlement IS NULL')
-        if any(binding['slot'] in disabled for row in pending for binding in json.loads(row['bindings'])['rows']):
+        pending = db.execute('SELECT sb.slot FROM stockless_bindings AS sb '
+                             'JOIN job_state AS jobs ON jobs.uuid=sb.job_uuid WHERE jobs.settlement IS NULL')
+        if any(row['slot'] in disabled for row in pending):
             raise ValueError('Resolve open print attempts before disabling their slots')
-    if 'printer_assignments' in tables:
-        for row in db.execute('SELECT operation FROM printer_assignments'):
-            operation = json.loads(row['operation'])
-            if operation.get('slot') in disabled and operation.get('status') == 'pending':
+    if 'assignment_receipts' in tables:
+        for row in db.execute("SELECT slot FROM assignment_receipts WHERE status='pending'"):
+            if row['slot'] in disabled:
                 raise ValueError('Resolve pending printer assignments before disabling their slots')
-    if 'printer_metadata_sync' in tables:
-        for row in db.execute('SELECT slot,operation FROM printer_metadata_sync'):
-            if row['slot'] in disabled and json.loads(row['operation']).get('status') in ('pending', 'uncertain'):
+    if 'metadata_receipts' in tables:
+        for row in db.execute("SELECT slot FROM metadata_receipts WHERE status IN ('pending','uncertain')"):
+            if row['slot'] in disabled:
                 raise ValueError('Resolve uncertain printer metadata before disabling its slot')

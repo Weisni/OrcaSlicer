@@ -1,5 +1,6 @@
 """Target attainment bypasses chamber waiting, never dispatch safety checks."""
 import unittest
+from custom_components.quack_materials.job_settlements import save_settlement
 from tests import test_job_preheat as support
 
 
@@ -26,7 +27,8 @@ class TargetReadyTests(unittest.TestCase):
                 self.assertTrue(all(i['value'] == 100 for i in intents if i['kind'] == 'bed_target'))
                 self.claim(response)
                 with self.store.connection() as db:
-                    db.execute("UPDATE jobs SET state='failed',settlement='{}' WHERE uuid=?", (self.job,))
+                    db.execute("UPDATE jobs SET state='failed' WHERE uuid=?", (self.job,))
+                    save_settlement(db, self.job, {})
 
     def test_hot_chamber_still_waits_for_the_print_bed_target(self):
         request = self.request()

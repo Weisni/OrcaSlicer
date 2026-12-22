@@ -53,11 +53,15 @@ def _capabilities(snapshot):
 def provider_view(snapshot):
     """Keep the material selection envelope independent of ledger history size."""
     result = {key: value for key, value in snapshot.items() if key not in ('jobs', 'native_bundle', 'orders', 'job_preheat_enabled', 'manual_preheat_enabled', 'stockless_print_enabled')}
-    result['spools'] = [dict(spool, material_profile=profile_summary(spool.get('material_profile')),
+    result['spools'] = [dict(_legacy_spool(spool), material_profile=profile_summary(spool.get('material_profile')),
         material_profile_variants={key: profile_summary(value) for key, value in spool.get('material_profile_variants', {}).items()})
                         for spool in snapshot['spools']]
     result['capabilities'] = _capabilities(snapshot)
     return result
+
+
+def _legacy_spool(spool):
+    return {key:value for key,value in spool.items() if key not in ('book_balance_mg','stock_revision')}
 
 
 def profile(store, query):
@@ -96,6 +100,7 @@ def materials(store, query):
         raise Conflict('HA changed; restart the snapshot read')
     if query.get('view') == 'provider':
         return result
+    result['spools'] = [_legacy_spool(spool) for spool in result['spools']]
     result['capabilities'] = _capabilities(result)
     result.pop('job_preheat_enabled', None)
     result.pop('manual_preheat_enabled', None)
