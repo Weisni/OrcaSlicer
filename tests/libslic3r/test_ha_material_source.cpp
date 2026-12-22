@@ -125,6 +125,14 @@ TEST_CASE("Nozzle variants preserve legacy profiles and use only the requested a
     const auto other = with_context(original, HaMaterialContext::make("Bambu Lab P2S", 0.4, "standard"));
     CHECK(other.material_preset == original.material_preset);
     CHECK(variant_profile(other).is_null());
+
+    spool["profile_family_uuid"] = "ee53c419-d21b-4ce4-8db7-3409767a6dd8";
+    const auto linked = with_context(assignment_from_spool(spool, "A1", 1), hf);
+    CHECK(linked.material_profile == summary);
+    const auto missing = with_context(linked, HaMaterialContext::make("Bambu Lab P2S", 0.8, "standard"));
+    CHECK(missing.material_profile.is_null());
+    CHECK(missing.material_preset.empty());
+    CHECK(missing.spool_uuid == linked.spool_uuid);
     spool["material_profile_variants"][HaMaterialContext::key(hf)]["material_type"] = "ABS";
     CHECK_THROWS(assignment_from_spool(spool, "A1", 1));
 }

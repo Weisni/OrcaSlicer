@@ -1,6 +1,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include "libslic3r/Config.hpp"
 #include "libslic3r/HaMaterialBinding.hpp"
+#include "libslic3r/HaProjectFilamentName.hpp"
 #include "libslic3r/HaLoadingRecipe.hpp"
 #include "libslic3r/HaMaterialProfile.hpp"
 #include "libslic3r/HaMaterialProfilePayload.hpp"
@@ -20,6 +21,44 @@ static nlohmann::json binding_snapshot()
 }
 static std::vector<LiveSlot> live_slots() { return {{"HT1","128","0",128,true,"PLA","112233FF"}}; }
 static std::vector<Binding> bindings() { return {{roll_a,source,"duck-poop-demo"}}; }
+
+TEST_CASE("Slicing uses readable HA labels without changing project identity", "[HaMaterialBinding][Regression]")
+{
+    PresetBundle bundle;
+    const std::string base = "HA material [" + std::string(64, 'b') + "]";
+    const std::string local = base + " [project filament 2]";
+    const auto config = bundle.filaments.default_preset().config;
+    bundle.filaments.load_preset("", base, config, false).alias = "Basic @P2S";
+    bundle.filaments.load_preset("", local, config, false).alias = "Basic @P2S";
+    DynamicPrintConfig project;
+    auto &ids = project.option<ConfigOptionStrings>("filament_settings_id", true)->values;
+    ids = {"Other", local, base};
+    auto sliced = for_slicing(bundle, project);
+    const std::vector<std::string> expected{"Other", "Basic @P2S", "Basic @P2S"};
+    CHECK(sliced.option<ConfigOptionStrings>("filament_settings_id")->values == expected);
+    CHECK(ids[1] == local);
+    CHECK(ids[2] == base);
+    bundle.filaments.find_preset(local)->alias = "Unsafe\nM900";
+    CHECK(for_slicing(bundle, project).option<ConfigOptionStrings>("filament_settings_id")->values[1] == local);
+}
+
+TEST_CASE("An imported HA name belongs only to its bound default edit slot", "[HaMaterialBinding][Regression]")
+{
+    PresetBundle bundle;
+    bundle.filament_presets = {PresetBundle::ORCA_DEFAULT_FILAMENT_PLACEHOLDER, "Other"};
+    auto &edited = bundle.filaments.get_edited_preset();
+    auto &ids = edited.config.option<ConfigOptionStrings>("filament_settings_id", true)->values;
+    ids = {"Offline PLA @P2S"};
+    CHECK(embedded_filament_name(bundle, 0).empty());
+    HaMaterialBinding::write(bundle.project_config, bindings());
+    CHECK(embedded_filament_name(bundle, 0) == ids.front());
+    CHECK(embedded_filament_name(bundle, 1).empty());
+    ids = {"HA material [" + std::string(64, 'b') + "]"};
+    CHECK(embedded_filament_name(bundle, 0).empty());
+    ids = {"Offline PLA @P2S"};
+    bundle.filament_presets.front() = "Local filament";
+    CHECK(embedded_filament_name(bundle, 0).empty());
+}
 
 TEST_CASE("Mounted roll decoration survives an embedded project profile", "[HaMaterialBinding]")
 {

@@ -56,3 +56,4 @@ __pycache__/
 *.opc
 /.test/
 ctest_results.xml
+/docs/superpowers/

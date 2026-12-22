@@ -222,3 +222,25 @@ Source: user instructions and the root `AGENTS.md`, recorded 2026-09-24.
 - Automatic HA synchronization must not wait on the GUI thread for an inventory network operation. Preserve queued state changes and retry deferred publication without starting duplicate requests.
 - Check the current paired printer state before admitting the next job. A terminal dispatch with consumption pending must not retain an idle printer. Keep active prints, pauses, unsafe or stale telemetry, in-flight dispatches and competing preheat operations protected. Never infer zero consumption.
 - When handling a failed QuackSlicer upload, automatically release only the matching proven pre-start failure after at least 15 seconds of continuous fresh paired idle telemetry. Preserve unknown consumption and review on ambiguity, interruptions or any sign of a printer start. Keep retry user-initiated. Never send a physical retry from receipt reconciliation.
+
+### Shared material profiles
+
+Review the actual roll-to-context assignments, including missing and archived
+entries, before proposing groups. Record the snapshot date and distinguish
+cached data from installed state. A name or digest alone does not establish
+material family membership. Require positive review of affected rolls for
+shared changes. Preserve local project edits and all unrelated contexts.
+Check the installed storage schema against the exact source baseline before
+preparing a deployment. This comparison conveys no production permission.
+
+For the reviewed SUNLU PLA group, use the active white Basic roll as the
+0.4 and 0.8 high-flow reference. Supplement it with the unambiguous active
+Basic sources for 0.2 and 0.6 standard flow. Do not copy parameters across
+contexts, include archived stock or infer a new calibration from a test
+sweep. Other groups need compatible material, provenance and an explicit
+membership review. This policy does not grant live migration permission.
+
+Keep the human-readable filament name in desktop G-code after HA sync,
+including local project overrides. Treat managed preset keys as internal
+identities. Verify the complete output of both copied projects before and
+after sync and after an identical repeat import.

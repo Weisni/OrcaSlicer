@@ -85,6 +85,7 @@ struct Assignment {
     nlohmann::json material_profile_variants = nlohmann::json::object();
     std::string profile_context_key;
     std::optional<std::string> rainbow_preview;
+    std::string profile_family_uuid;
 };
 
 inline nlohmann::json variant_profile(const Assignment &assignment)
@@ -98,7 +99,11 @@ inline Assignment with_context(Assignment assignment, const nlohmann::json &cont
 {
     assignment.profile_context_key = HaMaterialContext::key(context);
     const auto profile = variant_profile(assignment);
-    if (!profile.is_null()) {
+    if (profile.is_null() && !assignment.profile_family_uuid.empty()) {
+        // Family variants never inherit an unscoped legacy or previously selected nozzle.
+        assignment.material_profile = nullptr;
+        assignment.material_preset.clear();
+    } else if (!profile.is_null()) {
         assignment.material_profile = profile;
         assignment.material_preset = profile.at("name").get<std::string>();
     }
@@ -137,6 +142,7 @@ inline Assignment assignment_from_spool(const nlohmann::json &spool,
         throw std::runtime_error("HA slot has no valid revision");
     if (assignment.material_type.empty())
         throw std::runtime_error("HA slot has no material type");
+    assignment.profile_family_uuid = spool.value("profile_family_uuid", std::string());
     assignment.material_profile = spool.value("material_profile", nlohmann::json());
     if (!assignment.material_profile.is_null()) {
         HaMaterialProfile::digest(assignment.material_profile);

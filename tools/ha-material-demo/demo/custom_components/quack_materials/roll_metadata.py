@@ -53,9 +53,19 @@ def save_roll(db, ident, metadata, *, amount=None):
     columns = ('present', *FIELDS, 'rainbow_spacing', 'rainbow_grams')
     values = (present, *(metadata.get(field) for field in FIELDS),
               preview['spacing'] if preview else None, preview['grams'] if preview else None)
+    if 'material_type' in metadata:
+        from .profiles import material_family
+        from .store import Conflict
+        previous = db.execute("SELECT material_type FROM roll_metadata WHERE spool_uuid=?", (ident,)).fetchone()
+        if previous and material_family(previous[0]) != material_family(metadata['material_type']):
+            from .profile_families import family, members
+            if len(members(db, family(db, ident))) > 1:
+                raise Conflict('Detach this roll before changing its shared material type')
     if amount is not None:
         db.execute("""INSERT INTO spools VALUES (?, ?) ON CONFLICT(uuid)
             DO UPDATE SET remaining_mg=excluded.remaining_mg""", (ident, amount))
+        from .profile_families import ensure_member
+        ensure_member(db, ident)
     db.execute(f"""INSERT INTO roll_metadata (spool_uuid,{','.join(columns)})
         VALUES ({','.join('?' for _ in range(1 + len(columns)))}) ON CONFLICT(spool_uuid)
         DO UPDATE SET {','.join(f'{name}=excluded.{name}' for name in columns)}""", (ident, *values))

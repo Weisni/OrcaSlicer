@@ -2,6 +2,7 @@
 
 #include "HaInventoryExplicit.hpp"
 #include "libslic3r/HaProjectRollPublish.hpp"
+#include <algorithm>
 #include <iomanip>
 #include <map>
 #include <sstream>
@@ -41,6 +42,25 @@ inline bool publish_ha_project_materials(wxWindow *parent, const std::string &en
         payload = {{"revision", snapshot.at("revision")}, {"confirmed", true}, {"concurrency", "fields"}, {"response", "ack"}, {"changes", changes},
             {"request_key", "quack-project-material:" + std::to_string(std::chrono::high_resolution_clock::now().time_since_epoch().count())}};
     }
+    bool family_confirmation = false;
+    if (!retry && snapshot.contains("spools")) {
+        for (auto &change : payload.at("changes")) {
+            if (!change.contains("profile_context") || change.value("create", false)) continue;
+            const auto &spools = snapshot.at("spools");
+            const auto source = std::find_if(spools.begin(), spools.end(), [&](const auto &s) {
+                return s.at("uuid") == change.at("spool_uuid");
+            });
+            if (source == spools.end() || !source->contains("profile_family_uuid")) continue;
+            const auto family = source->at("profile_family_uuid");
+            Json members = Json::array();
+            for (const auto &roll : spools)
+                if (roll.at("profile_family_uuid") == family) members.push_back(roll.at("uuid"));
+            if (members.size() > 1) {
+                family_confirmation = true;
+                change["family_review"] = {{"uuid", family}, {"members", members}};
+            }
+        }
+    }
     if (!cache_only) HaProjectRollPublish::validate_payload(payload);
     if (cache_rolls.empty() && !saved_cache_scope)
         for (const auto &change : payload.at("changes")) cache_rolls.push_back(change.at("spool_uuid").get<std::string>());
@@ -79,6 +99,15 @@ inline bool publish_ha_project_materials(wxWindow *parent, const std::string &en
             if (change.contains("profile_context"))
                 preview += "Printer/nozzle: " + HaMaterialContext::key(change.at("profile_context")) + "\n";
         }
+        if (change.contains("family_review")) {
+            preview += _L("This variant will change for all listed rolls.").ToStdString(wxConvUTF8) + "\n";
+            for (const auto &id : change.at("family_review").at("members")) {
+                for (const auto &roll : snapshot.at("spools"))
+                    if (roll.at("uuid") == id)
+                        preview += roll.value("product", "") + " " + roll.value("color", "") + " " + roll.value("status", "") + " ";
+                preview += id.get<std::string>() + "\n";
+            }
+        }
         if (change.contains("remaining_mg"))
             preview += "Stock: " + (create ? std::string("new -> ") : grams(change.at("expected_remaining_mg")) + " -> ") +
                 grams(change.at("remaining_mg")) + " (estimated)\n";
@@ -94,7 +123,7 @@ inline bool publish_ha_project_materials(wxWindow *parent, const std::string &en
     // The compact dialog already shows and confirms the selected differences.
     // Recovery still reviews the frozen request, which may differ from today's selection.
     HaNetworkOperation::Sequence loading(parent);
-    if (!reviewed_in_dialog || retry || cache_only) {
+    if (!reviewed_in_dialog || retry || cache_only || family_confirmation) {
         loading.hide(); // A real confirmation must be able to receive input.
         if (wxMessageBox(from_u8(preview), _L("Save project materials to HA"),
                          wxYES_NO | wxNO_DEFAULT | wxICON_QUESTION, parent) != wxYES) return false;

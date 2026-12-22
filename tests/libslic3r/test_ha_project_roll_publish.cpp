@@ -112,6 +112,11 @@ TEST_CASE("Nozzle profile publication preserves the legacy association and all s
     CHECK(remote["tables"]["spools"][0]["filament_preset_id"] == "Original PLA");
     CHECK_NOTHROW(validate_changes(changes));
     auto invalid = changes;
+    auto shared = changes;
+    shared[0]["family_review"] = {{"uuid", new_id}, {"members", Json::array({roll_id, new_id})}};
+    CHECK_NOTHROW(validate_changes(shared));
+    shared[0]["family_review"]["members"] = Json::array({new_id});
+    CHECK_THROWS(validate_changes(shared));
     invalid[0]["profile_context"]["flow_type"] = "hybrid";
     CHECK_THROWS(validate_changes(invalid));
 }

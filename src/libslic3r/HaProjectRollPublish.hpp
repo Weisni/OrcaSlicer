@@ -74,7 +74,7 @@ inline void validate_changes(const Json &changes)
         throw std::runtime_error("Select between one and 100 physical rolls");
     std::set<std::string> seen;
     for (const auto &change : changes) {
-        require_keys(change, {"spool_uuid", "fields", "expected", "create", "remaining_mg", "expected_remaining_mg", "quality", "material_profile", "expected_profile_sha256", "profile_context"});
+        require_keys(change, {"spool_uuid", "fields", "expected", "create", "remaining_mg", "expected_remaining_mg", "quality", "material_profile", "expected_profile_sha256", "profile_context", "family_review"});
         require_text(change.at("spool_uuid"), 36);
         const auto uuid = change.at("spool_uuid").get<std::string>();
         if (!canonical_uuid(uuid) || !seen.insert(uuid).second)
@@ -95,6 +95,18 @@ inline void validate_changes(const Json &changes)
                 if (!checked_weight(field.value())) throw std::runtime_error("Nominal capacity must be positive");
             } else require_text(field.value(), field.key() == "material_type" ? 40 : 256, field.key() == "manufacturer");
             if (!create) require_text(expected.at(field.key()), 256, true);
+        }
+        if (change.contains("family_review")) {
+            const auto &review = change.at("family_review");
+            require_keys(review, {"uuid", "members"});
+            if (!change.contains("profile_context") || !canonical_uuid(review.at("uuid").get<std::string>()) ||
+                !review.at("members").is_array() || review.at("members").empty())
+                throw std::runtime_error("Invalid profile family review");
+            std::set<std::string> members;
+            for (const auto &id : review.at("members"))
+                if (!canonical_uuid(id.get<std::string>()) || !members.insert(id.get<std::string>()).second)
+                    throw std::runtime_error("Invalid family member");
+            if (!members.count(uuid)) throw std::runtime_error("Missing reviewed roll");
         }
         if (change.contains("material_profile")) {
             const auto &profile = change.at("material_profile");

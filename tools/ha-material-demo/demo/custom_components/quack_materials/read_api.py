@@ -10,7 +10,7 @@ from .topology import SLOTS
 
 CAPABILITIES = dict(native_apply_fields=True, provider_delta=True,
                     native_snapshot_pages=True, provider_materials_view=True, material_profiles_v1=True,
-                    material_profile_variants_v1=True)
+                    profile_families_v1=True, material_profile_variants_v1=True)
 CAPABILITIES.update(incremental_sync_v1=True, immutable_profile_content_v1=True,
                     rainbow_filament_preview_v1=True, ams_topology_v1=True, rest_v1_routes=True)
 PAGE_BYTES = 192 * 1024

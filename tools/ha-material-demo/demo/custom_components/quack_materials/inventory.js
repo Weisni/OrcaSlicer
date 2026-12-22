@@ -1588,6 +1588,73 @@ class QuackInventoryCard extends HTMLElement {
     const [model,diameter,flow]=key.split('|');
     return [model,diameter.replace('.',',')+' mm',flow==='high_flow'?'High Flow':'Standard'].join(' · ');
   }
+  familyMembers(roll) {
+    return roll.profile_family_uuid ? this.data.spools.filter(r=>r.profile_family_uuid===roll.profile_family_uuid) : [roll];
+  }
+  familyLabel(r) {
+    return [rollDisplayName(r),r.color,r.status,r.uuid.slice(0,8)].join(' · ');
+  }
+  familyGroup(roll) {
+    if(!this.canEditNozzleProfiles(roll))throw Error('Profilfamilie ist schreibgeschützt.');
+    const revision=this.data.revision,request_key=newRequestId(),e=escapeHtml;
+    const active=this.data.spools.filter(r=>r.status==='active'&&r.material_type===roll.material_type&&
+      r.manufacturer?.trim().toLowerCase()===roll.manufacturer?.trim().toLowerCase());
+    const variants=Object.fromEntries(Object.entries(roll.material_profile_variants).map(([k,v])=>[k,v.sha256]));
+    const sunlu=roll.manufacturer?.trim().toUpperCase()==='SUNLU'&&roll.material_type==='PLA'&&
+      roll.color?.toLowerCase()==='#ffffff'&&['0.4','0.8'].every(d=>
+        roll.material_profile_variants['Bambu Lab P2S|'+d+'|high_flow']?.name==='SUNLU PLA Basic @Bambu Lab P2S '+d+' nozzle');
+    if(sunlu)for(const d of ['0.2','0.6']){
+      const context='Bambu Lab P2S|'+d+'|standard';
+      const sources=new Set(active.map(r=>r.material_profile_variants[context]).filter(v=>
+        v?.name==='SUNLU PLA Basic @Bambu Lab P2S '+d+' nozzle').map(v=>v.sha256));
+      if(sources.size!==1||variants[context]&&!sources.has(variants[context]))
+        throw Error('SUNLU Basic für '+this.nozzleContextText(context)+' fehlt oder ist widersprüchlich.');
+      variants[context]=[...sources][0];
+    }
+    const fields='<p>Referenz '+e(this.familyLabel(roll))+'</p>'+active.map(r=>{
+      const fixed=r.profile_family_uuid===roll.profile_family_uuid;
+      return '<label><input type="checkbox" name="member" value="'+e(r.uuid)+'" '+
+        (fixed?'checked disabled':sunlu?'checked':'')+'>'+e(this.familyLabel(r))+'</label>';
+    }).join('');
+    return this.editor('Rollen zusammenfassen',fields,async form=>{
+      const selected=new Set(form.getAll('member'));
+      const members=active.filter(r=>r.profile_family_uuid===roll.profile_family_uuid||selected.has(r.uuid));
+      const lines=Object.entries(variants).map(([k,v])=>this.nozzleContextText(k)+' · '+v.slice(0,12));
+      for(const r of members){
+        lines.push(this.familyLabel(r));
+        for(const [k,v] of Object.entries(r.material_profile_variants))
+          if(variants[k]!==v.sha256)lines.push(this.nozzleContextText(k)+' · '+v.name+' → '+
+             (variants[k]?'Konflikt, Ziel gewinnt':'entfällt'));
+      }
+      if(!window.confirm([...lines,'Gemeinsame Varianten für diese Rollen übernehmen?'].join('\n')))return;
+      await this.api('profile_variant',{uuid:roll.uuid,revision,request_key,
+        family_plan:{members:members.map(r=>r.uuid),variants}});
+      await this.refresh();
+    });
+  }
+  familyEditor(roll) {
+    if(!this.canEditNozzleProfiles(roll))throw Error('Profilfamilie ist schreibgeschützt.');
+    const revision=this.data.revision,request_key=newRequestId();
+    const groups=new Map(this.data.spools.filter(r=>r.material_type===roll.material_type &&
+      r.profile_family_uuid!==roll.profile_family_uuid && r.status!=='archived').map(r=>[r.profile_family_uuid,r]));
+    const choices=[['','Eigene Kopie aller Varianten'],...[...groups].map(([key,r])=>[key,
+      key.slice(0,8)+' · '+this.familyMembers(r).map(m=>this.familyLabel(m)).join(', ')])];
+    const fields='<p>'+escapeHtml(this.familyLabel(roll))+'</p><label>Zielfamilie<select name="family">'+
+      this.options(choices,'')+'</select></label><p>Die Auswahl ersetzt die gesamte Zuordnung dieser Rolle. Fehlende Varianten bleiben offen.</p>';
+    return this.editor('Profilfamilie wechseln',fields,async form=>{
+      const target=form.get('family'),other=target?groups.get(target):roll;
+      if(!other)throw Error('Zielfamilie neu auswählen.');
+      const before=roll.material_profile_variants,after=other.material_profile_variants;
+      const label=v=>v?v.name+' · '+v.sha256.slice(0,12)+(v.settings?.pressure_advance?' · K '+v.settings.pressure_advance:''):'fehlt';
+      const lines=[...new Set([...Object.keys(before),...Object.keys(after)])].map(k=>
+        this.nozzleContextText(k)+'\n'+label(before[k])+' → '+label(after[k])+
+        (before[k]&&after[k]&&before[k].sha256!==after[k].sha256?' · Konflikt, Ziel gewinnt':''));
+      if(!window.confirm([this.familyLabel(roll),target?'Zielfamilie '+target:'Eigene Kopie',...lines,
+        'Diese Zuordnung übernehmen?'].join('\n')))return;
+      await this.api('profile_variant',{uuid:roll.uuid,revision,request_key,family_target:target||null});
+      await this.refresh();
+    });
+  }
   nozzleProfiles(roll) {
     const e=escapeHtml,write=this.canEditNozzleProfiles(roll);
     const variants=Object.entries(roll.material_profile_variants||{}).sort(([a],[b])=>{
@@ -1597,15 +1664,22 @@ class QuackInventoryCard extends HTMLElement {
     const base=roll.material_profile?.name||roll.material_preset;
     const rows=variants.map(([key,profile])=>{
       const id=roll.uuid+'|'+key;
+      const conflict=this.data.spools.some(r=>{
+        const other=r.material_profile_variants?.[key];
+        return other?.name===profile.name && other.sha256!==profile.sha256;
+      });
       const actions=write?this.rollButton('Düsenprofil ändern','pencil','profile-variant-edit',id)
         +this.rollButton('Düsenprofil löschen','delete-outline','profile-variant-delete',id):'';
       return '<div class="nozzle-profile-row"><span><small>'+e(this.nozzleContextText(key))+
-        '</small><strong>'+e(profile.name)+'</strong></span><span class="detail-actions">'+actions+'</span></div>';
+        '</small><strong>'+e(profile.name)+' · '+e(profile.sha256.slice(0,12))+(profile.settings?.pressure_advance?' · K '+e(profile.settings.pressure_advance):'')+(conflict?' · Namenskonflikt':'')+'</strong></span><span class="detail-actions">'+actions+'</span></div>';
     }).join('');
     const open=this.expandedNozzleProfiles?.has(roll.uuid);
     return '<details class="nozzle-profiles" data-nozzle-profiles="'+e(roll.uuid)+'" '+(open?'open':'')+
       '><summary><ha-icon icon="mdi:nozzle-outline" aria-hidden="true"></ha-icon> Gespeicherte Düsenprofile ('+variants.length+
-      ')</summary>'+(rows||'<p class="muted">Keine düsenspezifischen Profile gespeichert.</p>')+
+      ')</summary><p>Familie '+e(roll.profile_family_uuid)+' · '+
+      e(this.familyMembers(roll).map(r=>this.familyLabel(r)).join(', '))+'</p>'+
+      (write&&variants.length?this.rollButton('Rollen zusammenfassen','plus','profile-group',roll.uuid):'')+
+      (write?this.rollButton('Profilfamilie wechseln','link-variant','profile-family',roll.uuid):'')+(rows||'<p class="muted">Keine düsenspezifischen Profile gespeichert.</p>')+
       (base?'<div class="nozzle-profile-row"><span><small>Allgemeines Profil</small><strong>'+e(base)+'</strong></span></div>':'')+
       (write?this.rollButton('Düsenprofil hinzufügen','plus','profile-variant-add',roll.uuid):'')+'</details>';
   }
@@ -1638,7 +1712,9 @@ class QuackInventoryCard extends HTMLElement {
       const diameter=String(Number(raw)),flow=add?String(form.get('flow_type')):parts[2];
       if(add&&roll.material_profile_variants?.[[model,diameter,flow].join('|')])
         throw Error('Diese Kombination existiert bereits. Bitte das vorhandene Profil bearbeiten.');
+      const members=this.familyMembers(roll);
       const payload={uuid,revision,request_key:requestKey,
+        family_review:{uuid:roll.profile_family_uuid,members:members.map(r=>r.uuid)},
         profile_context:{printer_model:model,nozzle_diameter:diameter,flow_type:flow},expected_profile_sha256:old?.sha256||null};
       const file=form.get('material_profile_file');
       if(!remove&&file?.size){
@@ -1649,6 +1725,8 @@ class QuackInventoryCard extends HTMLElement {
         if(!remove&&!profiles.some(entry=>entry.sha256===profile))throw Error('Ein Profil auswählen oder eine Quack-Profildatei hochladen.');
         payload.source_profile_sha256=remove?null:profile;
       }
+      if(members.length>1&&!window.confirm([this.nozzleContextText([model,diameter,flow].join('|')),
+        ...members.map(r=>this.familyLabel(r)),remove?'Für alle löschen?':'Für alle speichern?'].join('\n')))return;
       const fingerprint=JSON.stringify(payload);
       if(pending&&pending!==fingerprint)throw Error('Speicherstatus unklar. Dieselbe Auswahl erneut prüfen.');
       pending=fingerprint;
@@ -2131,6 +2209,8 @@ class QuackInventoryCard extends HTMLElement {
         else {await this.refresh();return;}
         this.render();return;
       }
+      if(action==='profile-group'){this.familyGroup(this.roll(id));return;}
+      if(action==='profile-family'){this.familyEditor(this.roll(id));return;}
       if(['profile-variant-add','profile-variant-edit','profile-variant-delete'].includes(action)){this.profileVariantEditor(action,id);return;}
       if(action==='roll-details'){this.rollDetails(id);return;}
       if(action==='edit-filament-properties'){await this.editFilamentProperties(id);return;}

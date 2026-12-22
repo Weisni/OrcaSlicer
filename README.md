@@ -5,6 +5,21 @@
   <p>An independent fork of <a href="https://github.com/OrcaSlicer/OrcaSlicer">OrcaSlicer</a></p>
 </div>
 
+### Shared filament profile families (2026-12-22)
+
+- [x] Preserve one family per roll on migration. Resolve only exact model, nozzle and flow contexts. Require explicit review for shared writes.
+- [x] Synchronize the 75-file relational 0.13.13 source to main at 7b1da19d4d. Build the isolated Windows desktop candidate, exercise two copied projects, the relational migration and downgrade, registered HA views, editor actions, native selection and cache tests. See [family verification](tools/ha-material-demo/relational-families/README.md).
+- [x] Verify the desktop confirmation and two-project PA transfer against isolated HA Core 2026.2.3.
+- [x] Show hidden HA material edits in Simple mode and preserve the sliced preview on identical imports. Verified both project copies with and without a local flow limit.
+- [x] Show the assigned HA variant on opening both project copies with a live roster. Verify embedded settings survive until explicit sync.
+- [x] Preserve the 3MF filament name for the HA-bound default edit slot in the sidebar and G-code. Both projects passed offline with 38 cached profiles and an empty cache. Plate 1 retained K 0.020, PA off and the local 30 mm³/s limit in all four runs.
+- [x] Repeat online GUI acceptance on the same offline-fallback build against a fresh isolated Core. Both projects opened with readable names. Explicit sync applied test K 0.037 and enabled PA for P2S 0.8 HF only. Repeated imports preserved both sliced previews and G-code hashes.
+- [x] Verify readable HA names in the transfer dialog and desktop G-code on both project copies. Keep HA bindings in project and dispatch state, outside the G-code comment block. Both repeat imports preserved the output byte for byte. All 213 targeted HA tests passed.
+- [x] Verify Quack Materials 0.13.14 migration and downgrade. Confirm all family memberships, variant digests and physical slots against the reviewed plan.
+- [x] Build QuackSlicer 2.5.36 with production identity and CAD. Verify the temporary user-folder installation, live cache and both copied projects via CLI.
+- [x] Complete both production-bound GUI trials and install the verified EXE and DLL under Program Files. Repeated imports kept both G-code hashes unchanged. The normal Start menu shortcut launched 2.5.36 and displayed all ten HA slots. Removed the temporary installation.
+
+
 > [!IMPORTANT]
 > QuackSlicer is an independent project. It is not the official OrcaSlicer
 > application and is not maintained, endorsed, or supported by the OrcaSlicer

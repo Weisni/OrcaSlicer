@@ -94,6 +94,7 @@ src/slic3r/GUI/GUI_Factories.cpp
 src/slic3r/GUI/HaMaterialPrint.hpp
 src/slic3r/GUI/HaLoadingRecipeDialog.hpp
 src/slic3r/GUI/HaMaterialSyncDialog.hpp
+src/slic3r/GUI/HaProjectMaterialPublish.hpp
 src/slic3r/GUI/GUI_ObjectList.cpp
 src/slic3r/GUI/GUI_ObjectSettings.cpp
 src/slic3r/GUI/GUI_ObjectLayers.cpp

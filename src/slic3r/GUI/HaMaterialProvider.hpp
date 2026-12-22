@@ -356,6 +356,7 @@ inline const Preset *resolve(const PresetBundle &bundle, const HaMaterialSource:
             HaMaterialProfile::content_identity(HaMaterialProfile::capture(*preset, payload)) !=
                 HaMaterialProfile::content_identity(payload))) return nullptr;
     } else {
+        if (!assignment.profile_family_uuid.empty()) return nullptr;
         preset = HaMaterialSource::resolve_preset(bundle.filaments, assignment.material_preset, assignment.material_type);
     }
     if (preset && !compatible(bundle, *preset, assignment.material_type)) return nullptr;

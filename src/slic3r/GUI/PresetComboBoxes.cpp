@@ -15,6 +15,8 @@
 #include "Widgets/DropDown.hpp"
 #include <wx/weakref.h>
 #include "libslic3r/HaMaterialCatalog.hpp"
+#include "libslic3r/HaMaterialContext.hpp"
+#include "libslic3r/HaProjectFilamentName.hpp"
 #include "libslic3r/HaMaterialProfilePayload.hpp"
 #include "libslic3r/HaMaterialSource.hpp"
 #include "libslic3r/Config.hpp"
@@ -1849,8 +1851,10 @@ void PlaterPresetComboBox::update()
                 // mounted-slot decoration depends on a fresh provider roster.
                 const bool locally_edited = selected_filament_preset->is_dirty ||
                     HaMaterialLocalOverride::has_local_edits(*selected_filament_preset);
+                const auto embedded = HaMaterialBinding::embedded_filament_name(*m_preset_bundle, size_t(m_filament_idx));
                 const auto project_profile = from_u8((locally_edited ? Preset::suffix_modified() : std::string()) +
-                    HaMaterialProvider::display_name(*m_preset_bundle, size_t(m_filament_idx), *selected_filament_preset));
+                    (embedded.empty() ? HaMaterialProvider::display_name(*m_preset_bundle, size_t(m_filament_idx),
+                                                                        *selected_filament_preset) : embedded));
                 SetTextLabel(project_profile);
                 tooltip = from_u8(binding.spool_uuid + "\n") + project_profile;
                 ShowBadge(false);
@@ -1863,14 +1867,26 @@ void PlaterPresetComboBox::update()
                     });
                     if (found != m_picker_rows.end()) {
                         auto roll = *found;
-                        roll.profile = project_profile.ToStdWstring();
+                        // Imported 3MF settings can live in the default preset until
+                        // the first sync. Keep the exact HA assignment visible without
+                        // replacing those settings or naming an unrelated local preset.
+                        const bool show_assignment =
+                            selected_filament_preset->name == PresetBundle::ORCA_DEFAULT_FILAMENT_PLACEHOLDER &&
+                            roll.assigned && !roll.profile.empty() && !binding.profile_context.empty() &&
+                            binding.profile_context == HaMaterialContext::key(HaMaterialProvider::profile_context(*m_preset_bundle)) &&
+                            data.value("provider_printer_id", std::string()) == HaMaterialProvider::physical_device_id();
+                        if (!show_assignment)
+                            roll.profile = project_profile.ToStdWstring();
+                        else if (locally_edited)
+                            roll.profile.insert(0, from_u8(Preset::suffix_modified()).ToStdWstring());
                         const wxString label = FilamentPicker::format(filament_format(true), roll, filament_labels());
                         SetTextLabel(label);
                         // Decorate the project preset without reselecting the HA baseline or losing edits.
                         if (!roll.slot.empty() && roll.index < GetCount())
                             SetIcon(GetItemBitmap(roll.index));
                         tooltip = label + "\n" + from_u8(binding.spool_uuid + "\n") +
-                            _L("Project profile: ") + project_profile +
+                            (show_assignment ? format_wxstr(_L("Assigned HA profile: %1%"), wxString(roll.profile)) :
+                                               _L("Project profile: ") + project_profile) +
                             "\n" + _L("Profile edits stay in this project until explicitly synchronized.");
                         ShowBadge(!roll.slot.empty());
                     } else {

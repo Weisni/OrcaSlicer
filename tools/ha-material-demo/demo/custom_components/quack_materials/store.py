@@ -93,7 +93,7 @@ class Store(Lifecycle, NativeBridge, Pilot, ExplicitSync, Provider, Consumption)
             db.execute('BEGIN IMMEDIATE')
             existing_tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
             relational_tables = {'account_migrations', 'order_reminder_plans', 'billing_documents',
-                                 'filament_catalog', 'print_restart_reviews'}
+                                 'filament_catalog', 'print_restart_reviews', 'profile_members', 'profile_variants'}
             if 'job_preheat' in existing_tables:
                 relational_tables.add('job_preheat_plans')
             if not _restore_legacy:
@@ -123,6 +123,8 @@ class Store(Lifecycle, NativeBridge, Pilot, ExplicitSync, Provider, Consumption)
                 migrate_allocations(db)
                 migrate_settlements(db)
                 migrate_dispatch(db)
+                from .profile_families import migrate as migrate_families
+                migrate_families(db)
                 migrate_rolls(db)
                 migrate_order_details(db)
                 migrate_costs(db)

@@ -20,7 +20,7 @@ FIELDS = frozenset(('name', 'manufacturer', 'material_type', 'filament_preset_id
 CANONICAL = dict(name='product', filament_preset_id='material_preset',
                  color_hex='color', nominal_capacity_mg='nominal_mg')
 CHANGE_KEYS = frozenset(('spool_uuid', 'fields', 'expected', 'create', 'remaining_mg',
-                         'expected_remaining_mg', 'quality', 'material_profile', 'expected_profile_sha256', 'profile_context'))
+                         'expected_remaining_mg', 'quality', 'material_profile', 'expected_profile_sha256', 'profile_context', 'family_review'))
 
 
 def validate_fields(fields):
@@ -103,6 +103,9 @@ class ExplicitSync:
             tables = bundle['tables']
             byid = {row['id']: row for row in tables['spools']}
             seen = set()
+            reviewed = set()
+            changed_ids = set()
+            graph_changed = False
             for change in changes:
                 if not isinstance(change, dict) or set(change) - CHANGE_KEYS:
                     raise ValueError('Unknown selected change field')
@@ -115,6 +118,14 @@ class ExplicitSync:
                 if str(parsed) != ident: raise ValueError('Use a canonical spool UUID')
                 if ident in seen: raise ValueError('Duplicate selected spool UUID')
                 seen.add(ident)
+                if 'family_review' in change:
+                    from .profile_families import check_review
+                    if 'profile_context' not in change or ident not in byid or request['revision'] != revision:
+                        raise Conflict('Refresh the shared profile review')
+                    family_id = check_review(db, ident, change['family_review'])
+                    if family_id in reviewed:
+                        raise Conflict('Select one upload per shared family')
+                    reviewed.add(family_id)
                 fields, expected = change.get('fields'), change.get('expected')
                 validate_fields(fields)
                 if not isinstance(expected, dict) or set(expected) - FIELDS:
@@ -191,6 +202,13 @@ class ExplicitSync:
                     metadata['bambu_material'] = 'Bambu ' + material if material in ('PLA', 'PETG') else None
                 if create or 'filament_preset_id' in selected_fields:
                     metadata['profile_unresolved'] = not bool(native['filament_preset_id'].strip())
+                # An exact variant update must not rewrite stock, job rows or the roll master.
+                if variant_selected and not (create or selected_fields or stock_selected):
+                    if apply_profile_change(db, ident, change, native):
+                        changed_ids.add(ident)
+                    continue
+                graph_changed = True
+                changed_ids.add(ident)
                 save_roll(db, ident, metadata, amount=amount)
                 if create or row['remaining_mg'] != amount:
                     target(db, ident, amount, 'opening' if create else 'inventory', 'estimated')
@@ -211,8 +229,10 @@ class ExplicitSync:
                         delta_mg=amount-old_amount, balance_after_mg=amount, operation_key=operation,
                         note='HA ' + change['quality'] + ' explicit stock ' + ('creation' if create else 'correction'),
                         created_at=stamp()))
-            save_graph(db, bundle)
-            self.event(db, 'native_apply', dict(request_key=key, spool_uuids=sorted(seen)))
+            if graph_changed:
+                save_graph(db, bundle)
+            if changed_ids:
+                self.event(db, 'native_apply', dict(request_key=key, spool_uuids=sorted(changed_ids)))
             revision = self._revision(db)
             receipt = dict(receipt_kind='native_apply_v1', accepted_revision=revision)
             insert_receipt(db, key, digest(fingerprint), receipt)

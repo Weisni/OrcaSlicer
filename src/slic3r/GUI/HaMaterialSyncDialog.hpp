@@ -55,6 +55,8 @@ public:
             name->Wrap(FromDIP(110)); column->Add(name, 0, wxALIGN_CENTER);
             column->Add(new wxStaticText(panel, wxID_ANY, a.spool_uuid.empty() ? "" : wxString::Format("%.1f g", m_rows[i].remaining_mg / 1000.0)),
                         0, wxALIGN_CENTER | wxBOTTOM, FromDIP(12));
+            if (!a.spool_uuid.empty() && !a.profile_context_key.empty() && HaMaterialSource::variant_profile(a).is_null())
+                column->Add(new wxStaticText(panel, wxID_ANY, _L("No exact variant")), 0, wxALIGN_CENTER);
             auto *mapping = new wxChoice(panel, wxID_ANY, wxDefaultPosition, FromDIP(wxSize(110, -1)));
             mapping->Append(_L("Unmapped"));
             for (const auto p : m_project_indices) mapping->Append(wxString::Format(_L("Filament %d"), int(p + 1)));
@@ -117,7 +119,8 @@ public:
             auto *check = new wxCheckBox(changes, wxID_ANY,
                 wxString::Format(_L("Filament %d"), int(difference.project_index + 1)) + " / " + location + " / " +
                 from_u8(assignment.product) + " - " + field);
-            check->SetValue(difference.problem.empty() && !missing_profile && !rainbow);
+            check->SetValue(difference.problem.empty() && !rainbow && !missing_profile &&
+                            (assignment.profile_family_uuid.empty() || difference.field != HaProjectMaterialDifferences::Field::Profile));
             check->Enable(difference.problem.empty() && !rainbow);
             check->SetToolTip(from_u8(assignment.spool_uuid));
             change_layout->Add(check, 0, wxEXPAND | wxTOP, FromDIP(8));
@@ -138,7 +141,7 @@ public:
             if (difference.problem.empty() && difference.field == HaProjectMaterialDifferences::Field::Profile && !difference.after_profile_sha256.empty()) {
                 auto *settings = new wxStaticText(changes, wxID_ANY, difference.before_profile_sha256.empty()
                     ? _L("No complete material profile is saved in Home Assistant for this roll and nozzle configuration. Saving creates it; matching profile names alone do not confirm matching settings.")
-                    : _L("Material settings differ. The complete project profile will replace the HA profile for this roll and nozzle configuration."));
+                    : _L("Material settings differ. Review the affected rolls before replacing this printer, nozzle and flow variant."));
                 settings->Wrap(FromDIP(650));
                 change_layout->Add(settings, 0, wxEXPAND | wxLEFT | wxBOTTOM, FromDIP(7));
             }

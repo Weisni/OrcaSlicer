@@ -13,6 +13,7 @@
 #include "slic3r/GUI/Event.hpp"
 #include <map>
 #include "libslic3r/Preset.hpp"
+#include "libslic3r/HaMaterialProfile.hpp"
 #include "libslic3r/Config.hpp"
 #include "slic3r/GUI/GUI.hpp"
 #include "slic3r/GUI/I18N.hpp"
@@ -1445,7 +1446,10 @@ void UnsavedChangesDialog::update(Preset::Type type, PresetCollection* dependent
 
     wxString action_msg;
     if (dependent_presets) {
-        action_msg = format_wxstr(_L("You have changed some settings of preset \"%1%\"."), dependent_presets->get_edited_preset().name);
+        const auto &edited = dependent_presets->get_edited_preset();
+        const bool use_alias = edited.type == Preset::TYPE_FILAMENT && HaMaterialProfile::is_managed_name(edited.name) &&
+                               !edited.alias.empty();
+        action_msg = format_wxstr(_L("You have changed some settings of preset \"%1%\"."), use_alias ? edited.alias : edited.name);
         if (!m_transfer_btn) {
             action_msg += _L("\nYou can save or discard the preset values you have modified.");
         } else {
@@ -1886,6 +1890,8 @@ void UnsavedChangesDialog::update_tree(Preset::Type type, PresetCollection* pres
             return type == Preset::TYPE_PRINTER && printer_options_with_variant_2.count(pure_key) > 0 ? index / 2 : index;
         };
 
+        const bool managed_material = type == Preset::TYPE_FILAMENT &&
+            HaMaterialProfile::is_managed_name(presets->get_selected_preset().name);
         std::map<std::string, int> dirty_variants_per_option;
         std::map<std::pair<std::string, int>, int> dirty_variants_per_extruder;
         for (const std::string& opt_key : dirty_options) {
@@ -1899,12 +1905,21 @@ void UnsavedChangesDialog::update_tree(Preset::Type type, PresetCollection* pres
 
         for (const std::string& opt_key : dirty_options) {
             int variant_index = -2;
-            const Search::Option &option = index.get_option(opt_key, type, variant_index);
+            Search::Option option = index.get_option(opt_key, type, variant_index);
             if (variant_index == -2) {
-                // When founded option isn't the correct one.
-                // It can be for dirty_options: "default_print_profile", "printer_model", "printer_settings_id",
-                // because of they don't exist in the index
-                continue;
+                // Simple mode omits advanced settings from the search index.
+                // A local HA override still needs a visible transfer decision.
+                const auto key = get_pure_opt_key(opt_key);
+                if (!managed_material || !HaMaterialProfile::setting_keys().count(key))
+                    continue;
+                const auto *def = print_config_def.get(key);
+                if (!def) continue;
+                const auto &label = def->full_label.empty() ? def->label : def->full_label;
+                option = Search::Option{};
+                option.label_local = (label.empty() ? from_u8(key) : _L(label)).ToStdWstring();
+                option.category_local = (def->category.empty() ? _L("Others") :
+                    Tab::translate_category(from_u8(def->category), type)).ToStdWstring();
+                variant_index = -1;
             }
             wxString category = option.category_local;
             wxString label = option.label_local;

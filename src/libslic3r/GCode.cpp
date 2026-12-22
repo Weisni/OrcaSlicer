@@ -8614,6 +8614,9 @@ void GCode::append_full_config(const Print &print, std::string &str)
         // loaded presets, never consumed by slicing or firmware. Keep it out of the G-code config block so
         // the config key stays inert to g-code (byte-identical output).
         "filament_extruder_compatibility"sv,
+        // HA roll UUIDs, endpoint and content keys belong to the project and
+        // dispatch ticket. Export only the readable filament_settings_id.
+        "ha_material_bindings"sv,
         "quack_rainbow_filament_preview"sv,
         // The fast-purge / prime-volume-mode keys are new static-member registrations. Excluding them from
         // the config block keeps registration byte-identical for the shipping fleet (default

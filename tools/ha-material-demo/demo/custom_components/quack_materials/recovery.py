@@ -14,6 +14,7 @@ from .material_journal import SCHEMA as JOURNAL_SCHEMA
 from .native_graph import definitions
 from .order_details_storage import SCHEMA as ORDER_DETAILS_SCHEMA
 from .profile_storage import SCHEMA as PROFILE_SCHEMA
+from .profile_families import SCHEMA as FAMILY_SCHEMA
 from .typed_records import SCHEMA as RECORD_SCHEMA
 from .job_settlements import SCHEMA as SETTLEMENT_SCHEMA
 from .order_cost_storage import SCHEMA as ORDER_COST_SCHEMA
@@ -35,7 +36,7 @@ PRIVATE_ACCOUNT_TABLES = set(ACCOUNT_SCHEMA) - {'nfc_roll_labels'}
 
 
 def relational_tables():
-    return {*JOURNAL_SCHEMA, *ORDER_DETAILS_SCHEMA, *PROFILE_SCHEMA, *RECORD_SCHEMA, *SETTLEMENT_SCHEMA,
+    return {*JOURNAL_SCHEMA, *ORDER_DETAILS_SCHEMA, *PROFILE_SCHEMA, *FAMILY_SCHEMA, *RECORD_SCHEMA, *SETTLEMENT_SCHEMA,
             *ORDER_COST_SCHEMA, *DISPATCH_SCHEMA, *RECEIPT_SCHEMA, *ASSIGNMENT_SCHEMA, *AMS_SCHEMA, *REMINDER_SCHEMA,
             *BILLING_SCHEMA, *CATALOG_SCHEMA, *REVIEW_SCHEMA,
             'nfc_roll_labels',
@@ -85,7 +86,7 @@ def restore_recovery(bundle, destination, settings=None):
     tables=bundle['tables']
     legacy = bundle['version'] == 1
     expected = set() if legacy else relational_tables()
-    for theme in (REMINDER_SCHEMA, BILLING_SCHEMA, CATALOG_SCHEMA, REVIEW_SCHEMA):
+    for theme in (FAMILY_SCHEMA, REMINDER_SCHEMA, BILLING_SCHEMA, CATALOG_SCHEMA, REVIEW_SCHEMA):
         if not legacy and not theme.keys() & tables.keys():
             expected.difference_update(theme)
     extra = {**EXTRA_SCHEMAS}

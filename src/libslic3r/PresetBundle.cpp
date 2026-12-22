@@ -34,6 +34,7 @@
 #include "PresetBundle.hpp"
 #include "HaMaterialSource.hpp"
 #include "HaMaterialBinding.hpp"
+#include "HaProjectFilamentName.hpp"
 #include "PrinterBedAssets.hpp"
 
 #include "Config.hpp"
@@ -5950,7 +5951,10 @@ DynamicPrintConfig PresetBundle::full_fff_config(bool apply_extruder, std::optio
             opt->value = 0;
     }
     out.option<ConfigOptionString >("print_settings_id",    true)->value  = this->prints.get_selected_preset_name();
-    out.option<ConfigOptionStrings>("filament_settings_id", true)->values = this->filament_presets;
+    auto &profile_ids = out.option<ConfigOptionStrings>("filament_settings_id", true)->values;
+    profile_ids = this->filament_presets;
+    if (const auto embedded = HaMaterialBinding::embedded_filament_name(*this, 0); !embedded.empty())
+        profile_ids.front() = embedded;
     out.option<ConfigOptionString >("printer_settings_id",  true)->value  = this->printers.get_selected_preset_name();
     out.option<ConfigOptionStrings>("filament_ids", true)->values = filament_ids;
     out.option<ConfigOptionInts>("filament_map", true)->values = filament_maps;
@@ -6595,6 +6599,18 @@ void PresetBundle::load_config_file_config(const std::string &name_or_path, bool
                 }
             }
         } // !is_published
+
+        // load_external_preset can select the default parent and apply the
+        // project's settings to its edit buffer. Preserve the authored ID there
+        // without renaming the shared default or changing dirty comparisons.
+        if (is_external && !is_published && boost::iends_with(name_or_path, ".3mf") &&
+            !filament_presets.empty() && filament_presets.front() == ORCA_DEFAULT_FILAMENT_PLACEHOLDER &&
+            filaments.get_edited_preset().name == filament_presets.front()) {
+            const auto *bindings = config.option<ConfigOptionStrings>(HaMaterialBinding::config_key);
+            const auto *ids = config.option<ConfigOptionStrings>("filament_settings_id");
+            if (bindings && !bindings->values.empty() && !bindings->values.front().empty() && ids && !ids->values.empty())
+                filaments.get_edited_preset().config.option<ConfigOptionStrings>("filament_settings_id", true)->values = {ids->values.front()};
+        }
 
         // A new project must not inherit the previous project physical-roll bindings.
         HaMaterialBinding::write(this->project_config, {});

@@ -1,8 +1,8 @@
 # Home Assistant filament inventory
 
-## Relational component 0.13.13
+## Relational component 0.13.14
 
-The release component in `demo/custom_components/quack_materials` matches the
+The component in `demo/custom_components/quack_materials` extends the
 75-file HA source snapshot checked on 2026-12-22, including the AMS loading
 recipe, service definitions, material catalog and nozzle variant editor.
 The separately named demo namespace remains a compatibility fixture.
@@ -12,8 +12,9 @@ is a transport format. Test fixtures use the relational graph, dispatch,
 preheat and operation receipt storage. The legacy migration test reconstructs
 old leases before conversion.
 
-Open work: validate future profile sharing separately. A source sync neither
-installs the component nor changes any inventory or printer state.
+The [family implementation](relational-families/README.md) was deployed on
+2026-12-22 after a verified full backup. All 76 source files, exact variant
+digests, physical mappings and incremental reads passed live verification.
 
 
 This package contains the optional Home Assistant custom integration used by

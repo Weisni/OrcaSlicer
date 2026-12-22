@@ -64,7 +64,8 @@ def binding_digest(db, spool, context=None):
     if context is None:
         row = db.execute('SELECT sha256 FROM profile_roll_bindings WHERE spool_uuid=?', (spool,)).fetchone()
     else:
-        row = db.execute('SELECT sha256 FROM profile_nozzle_bindings WHERE spool_uuid=? AND '
+        from .profile_families import PROJECTION
+        row = db.execute('SELECT sha256 FROM (' + PROJECTION + ') WHERE spool_uuid=? AND '
                          'printer_model=? AND nozzle_diameter=? AND flow_type=?',
                          (spool, *context.split('|'))).fetchone()
     return row[0] if row else None
