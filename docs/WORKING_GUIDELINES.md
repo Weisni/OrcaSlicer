@@ -244,3 +244,14 @@ Keep the human-readable filament name in desktop G-code after HA sync,
 including local project overrides. Treat managed preset keys as internal
 identities. Verify the complete output of both copied projects before and
 after sync and after an identical repeat import.
+
+## Scheduled upstream synchronization
+
+- Review open fork pull requests first. Integrate applicable official OrcaSlicer
+  releases and Bambu Studio fixes missing from OrcaSlicer through a pull request.
+  Ask before porting useful, stable-looking development branch changes.
+- Document the change list, compatibility risks and concrete compromises in the
+  PR. Prioritize Windows x64 locally and cap build workers to leave CPU capacity
+  available. Use hosted validation for the remaining platform targets.
+- Merge and publish when the reviewed candidate needs no further checks and the
+  release build and packages pass the project's qualification gates.

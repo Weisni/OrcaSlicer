@@ -89,6 +89,13 @@ separate maintainers and release channels.
 
 ## Development progress and open tasks
 
+### QuackSlicer 2.5.37 upstream sync
+
+- [x] Integrate the official OrcaSlicer 2.5.4 and 2.5.5 tags and adapt the applicable Bambu Studio 2.9.2.65 fixes to Quack's preset and support paths.
+- [ ] Qualify the Windows candidate, open saved projects across printer and nozzle contexts, and verify slicing and hosted platform checks before release.
+
+See the [upstream sync audit](docs/upstream/orca-2.5.5-bambu-2.9.2.65-sync.md) for the change list, the fork-specific adaptations and the Bambu source-only items that still need review.
+
 ### AMS loading recipes (2026-12-21)
 
 - [x] Open **AMS loading recipe** with the checklist and upload arrow in the **Filaments** header, between AMS sync and **HA**. Review the project selection before slicing or use the current sliced plate with physical usage estimates. Choose a distinct managed slot per roll and send the plan to Home Assistant.
