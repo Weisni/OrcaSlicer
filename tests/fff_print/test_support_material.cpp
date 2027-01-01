@@ -465,11 +465,11 @@ TEST_CASE("A zero bottom support gap stays zero and a legacy negative value inhe
 {
     const double bottom_gap = GENERATE(-1.0, 0.0, 0.4);
     PrintConfig print_config;
-    print_config.independent_support_layer_height = true;
+    print_config.independent_support_layer_height.value = true;
     PrintObjectConfig object_config;
-    object_config.support_top_z_distance = 0.2;
-    object_config.support_bottom_z_distance = bottom_gap;
-    object_config.support_interface_bottom_layers = 2;
+    object_config.support_top_z_distance.value = 0.2;
+    object_config.support_bottom_z_distance.value = bottom_gap;
+    object_config.support_interface_bottom_layers.value = 2;
 
     const auto params = SlicingParameters::create_from_config(print_config, object_config, 20., {0}, Vec3d::Ones());
     CHECK_THAT(params.gap_object_support, Catch::Matchers::WithinAbs(bottom_gap < 0. ? 0.2 : bottom_gap, 1e-6));
