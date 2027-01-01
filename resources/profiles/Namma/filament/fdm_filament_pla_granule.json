@@ -2,7 +2,7 @@
   "type": "filament",
   "name": "fdm_filament_pla_granule",
   "inherits": "fdm_filament_granule",
-  "from": "system",
+  "from": "system",
   "instantiation": "false",
   "filament_type": ["PLA"],
   "default_filament_colour": ["#64B5F6"],

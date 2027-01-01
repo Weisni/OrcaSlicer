@@ -2,7 +2,7 @@
   "type": "filament",
   "name": "fdm_filament_granule",
   "inherits": "fdm_filament_common",
-  "from": "system",
+  "from": "system",
   "instantiation": "false",
   "filament_type": ["PLA"],
   "filament_diameter": ["2.85"],
