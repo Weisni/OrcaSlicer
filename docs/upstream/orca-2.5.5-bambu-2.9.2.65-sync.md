@@ -33,7 +33,7 @@ and the [2.5.5 release notes](https://github.com/OrcaSlicer/OrcaSlicer/releases/
 | --- | --- |
 | AMS flow-map length (`672879c423`) | Ported. Preserve existing physical entries, resize after restoring virtual slots, and use the normalized vector in the returned full configuration. No HA inventory operation is performed by normalization. |
 | Splash dismissal (`c328d9908e`) | Ported using Quack's weak reference and existing progress display. The splash can close while configuration continues loading. |
-| Zero bottom support gap (`41c5403580`) | Orca already generated zero gap. The port aligns the G-code empty-layer check and retains the top-distance fallback for a negative legacy value. Explicit positive gaps are preserved. |
+| Zero bottom support gap (`41c5403580`) | Orca already generated zero gap. Negative legacy values inherit the top distance. The G-code empty-layer check uses the top distance as its tolerance for nonpositive bottom distances, matching Bambu and preserving the previous zero-gap tolerance. |
 | Print History Open Model (`ed7cbc6879`) | Bambu's remotely hosted Print History command is absent from Quack's web bridge. No bridge command was enabled. |
 | Windows certificate and Windows 7 compatibility | Quack uses its own release signing and loads the relevant Windows DPI API dynamically. The Bambu-specific certificate change and startup logging shim do not apply. |
 | H2D/X2D AMS group capacity (`2273faba1d`) | Orca passes `machine_info.max_group_size` into its grouping solvers and does not reread the moved-from vector. |
