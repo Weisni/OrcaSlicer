@@ -2,19 +2,24 @@ name: Build QuackSlicer
 
 on:
   workflow_dispatch:
+    inputs:
+      validate-candidate:
+        description: Build and test a codex branch on hosted runners
+        type: boolean
+        default: false
 
 permissions:
   contents: read
   actions: read
 
 concurrency:
-  group: quackslicer-windows-release
+  group: ${{ inputs.validate-candidate && github.ref != 'refs/heads/main' && format('quackslicer-candidate-{0}', github.ref) || 'quackslicer-windows-release' }}
   cancel-in-progress: false
 
 jobs:
   release_gate_tests:
     name: Release asset gate tests
-    if: github.repository == 'Weisni/OrcaSlicer' && github.ref == 'refs/heads/main'
+    if: github.repository == 'Weisni/OrcaSlicer' && (github.ref == 'refs/heads/main' || (inputs.validate-candidate && startsWith(github.ref, 'refs/heads/codex/')))
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -22,6 +27,7 @@ jobs:
           python3 scripts/test_validate_release_assets.py
           python3 scripts/test_verify_release_target.py
       - name: Record the Windows x64 release matrix
+        if: github.ref == 'refs/heads/main'
         env:
           SELF_HOSTED: ${{ vars.SELF_HOSTED }}
         run: |
@@ -31,6 +37,7 @@ jobs:
           fi
           python3 -c 'import json, os; from pathlib import Path; Path("release-matrix.json").write_text(json.dumps({"head_sha": os.environ["GITHUB_SHA"], "self_hosted": False, "platforms": "windows-x64"}))'
       - uses: actions/upload-artifact@v7
+        if: github.ref == 'refs/heads/main'
         with:
           name: release-matrix
           path: release-matrix.json
@@ -77,3 +84,56 @@ jobs:
     with:
       os: windows-latest
       artifact: ${{ github.sha }}-tests-windows-x64
+
+  build_candidate_platforms:
+    name: Candidate ${{ matrix.os }} ${{ matrix.arch }}
+    if: inputs.validate-candidate && startsWith(github.ref, 'refs/heads/codex/')
+    needs: [ha_materials_tests, check_build_script]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            arch: ''
+          - os: ubuntu-24.04-arm
+            arch: aarch64
+          - os: macos-15
+            arch: arm64
+          - os: macos-15
+            arch: x86_64
+          - os: windows-11-vs2026-arm
+            arch: arm64
+    permissions:
+      contents: read
+      actions: write
+    uses: ./.github/workflows/build_check_cache.yml
+    with:
+      os: ${{ matrix.os }}
+      arch: ${{ matrix.arch }}
+      compiler: clang
+    secrets: inherit
+
+  unit_tests_candidate_platforms:
+    name: Tests ${{ matrix.os }} ${{ matrix.arch }}
+    needs: build_candidate_platforms
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            arch: linux-x86_64
+            test-dir: build/tests
+          - os: ubuntu-24.04-arm
+            arch: linux-aarch64
+            test-dir: build/tests
+          - os: macos-15
+            arch: macos-arm64
+            test-dir: build/arm64/tests
+          - os: windows-11-vs2026-arm
+            arch: windows-arm64
+            test-dir: build-arm64/tests
+    uses: ./.github/workflows/unit_tests.yml
+    with:
+      os: ${{ matrix.os }}
+      artifact: ${{ github.sha }}-tests-${{ matrix.arch }}
+      test-dir: ${{ matrix.test-dir }}
