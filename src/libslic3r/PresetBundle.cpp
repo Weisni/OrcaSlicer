@@ -5449,12 +5449,11 @@ unsigned int PresetBundle::sync_ams_list(std::vector<std::pair<DynamicPrintConfi
         }
     }
 
-    // The final slot count includes any virtual filaments restored after AMS sync.
-    filament_volume_map->values.resize(this->filament_presets.size(), nvtStandard);
-
     // Update ams_multi_color_filment
     update_filament_multi_color();
     update_multi_material_filament_presets();
+    // Include both restored virtual slots and slots required by the printer's tools.
+    filament_volume_map->values.resize(this->filament_presets.size(), nvtStandard);
     BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << "finish sync ams list";
     return this->filament_presets.size();
 }

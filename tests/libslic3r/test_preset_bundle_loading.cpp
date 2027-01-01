@@ -8880,7 +8880,8 @@ TEST_CASE("A project with fewer filaments than tools fills every filament slot",
     const size_t head_count = bundle.project_config.opt<ConfigOptionFloats>("flush_multiplier")->values.size();
     CHECK(bundle.project_config.opt<ConfigOptionFloats>("flush_volumes_matrix")->values.size() == colors.size() * colors.size() * head_count);
 
-    SECTION("an overwriting sync with two empty tools keeps those slots") {
+    SECTION("an overwriting sync keeps flow entries for all tools") {
+        const bool report_empty_tools = GENERATE(false, true);
         Preset &filament = add_inmemory_preset(bundle.filaments, "Test PLA");
         filament.filament_id = "GFSL00";
         filament.config.option<ConfigOptionStrings>("filament_type", true)->values = { "PLA" };
@@ -8899,20 +8900,26 @@ TEST_CASE("A project with fewer filaments than tools fills every filament slot",
         };
         bundle.filament_ams_list.emplace(0, tray(filament.filament_id, "#123456", "0", false));
         bundle.filament_ams_list.emplace(1, tray(filament.filament_id, "#654321", "1", false));
-        bundle.filament_ams_list.emplace(2, tray("", "", "2", true));
-        bundle.filament_ams_list.emplace(3, tray("", "", "3", true));
+        if (report_empty_tools) {
+            bundle.filament_ams_list.emplace(2, tray("", "", "2", true));
+            bundle.filament_ams_list.emplace(3, tray("", "", "3", true));
+        }
 
         std::vector<std::pair<DynamicPrintConfig *, std::string>> unknowns;
         std::map<int, AMSMapInfo> maps;
         MergeFilamentInfo merge_info;
         const std::string kept_color = colors[2];
-        CHECK(bundle.sync_ams_list(unknowns, false, maps, false, merge_info) == tool_count);
+        REQUIRE(bundle.sync_ams_list(unknowns, false, maps, false, merge_info) == tool_count);
+        CHECK(bundle.project_config.opt<ConfigOptionInts>("filament_volume_map")->values.size() == tool_count);
 
-        REQUIRE(colors.size() == tool_count);
+        REQUIRE(colors.size() >= 2);
         CHECK(colors[0] == "#123456");
         CHECK(colors[1] == "#654321");
-        CHECK(colors[2] == kept_color);
-        CHECK(colors[3] == kept_color);
+        if (report_empty_tools) {
+            REQUIRE(colors.size() == tool_count);
+            CHECK(colors[2] == kept_color);
+            CHECK(colors[3] == kept_color);
+        }
     }
 }
 
