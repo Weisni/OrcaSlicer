@@ -1324,7 +1324,7 @@ def check_obsolete_keys(profiles_dir, vendor):
             continue
         for key in data:
             if key in OBSOLETE_KEYS:
-                print_warning(f"Obsolete key: '{key}' found in {rel}")
+                print_warning(f"Obsolete key: '{key}' found in {rel.as_posix()}")
                 warn_count += 1
     return warn_count
 

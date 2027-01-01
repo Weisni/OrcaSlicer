@@ -651,7 +651,7 @@ int DropDown::hoverIndex()
 
 int DropDown::selectedItem()
 {
-    if (selection < 0)
+    if (selection < 0 || size_t(selection) >= items.size())
         return -1;
     if (filtering) {
         const auto it = std::find_if(matches.begin(), matches.end(), [this](const SearchResult &m) { return !m.activate && m.index == selection; });
@@ -896,16 +896,20 @@ void DropDown::autoPosition()
             if (use_content_width && count <= 15) size.x += 6;
             size.y = available_height;
             wxWindow::SetSize(size);
-            if (selection >= 0) {
-                size.y -= searchHeight();
-                const int selected = search ? selectedItem() : selection;
-                if (selected >= 0 && offset.y + rowSize.y * (selected + 1) > size.y)
-                    offset.y = size.y - rowSize.y * (selected + 1);
-                else if (selected >= 0 && offset.y + rowSize.y * selected < 0)
-                    offset.y = -rowSize.y * selected;
+            size.y -= searchHeight();
+            // Scroll by the visible row: grouped items fold into one row, so the item index can pass the last row.
+            const int row = selectedItem();
+            if (row >= 0) {
+                if (offset.y + rowSize.y * (row + 1) > size.y)
+                    offset.y = size.y - rowSize.y * (row + 1);
+                else if (offset.y + rowSize.y * row < 0)
+                    offset.y = -rowSize.y * row;
             }
         }
     }
+    // Keep at least the last page of rows in view, whatever offset an earlier popup left.
+    const int min_offset = std::min(0, GetSize().y - searchHeight() - rowSize.y * int(count));
+    offset.y = std::clamp(offset.y, min_offset, 0);
 }
 
 void DropDown::mouseDown(wxMouseEvent& event)
