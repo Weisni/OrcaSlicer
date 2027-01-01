@@ -88,7 +88,8 @@ SlicingParameters SlicingParameters::create_from_config(
 
     // ORCA: store Z distance
     const coordf_t support_top_z_gap    = object_config.support_top_z_distance.value;
-    const coordf_t support_bottom_z_gap = object_config.support_bottom_z_distance.value;
+    const coordf_t configured_bottom_z_gap = object_config.support_bottom_z_distance.value;
+    const coordf_t support_bottom_z_gap = configured_bottom_z_gap < 0. ? support_top_z_gap : configured_bottom_z_gap;
     const coordf_t raft_z_gap           = object_config.raft_contact_distance.value;
     
 

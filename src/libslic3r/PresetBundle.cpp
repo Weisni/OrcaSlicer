@@ -5136,6 +5136,7 @@ unsigned int PresetBundle::sync_ams_list(std::vector<std::pair<DynamicPrintConfi
             filament_color->values.resize(phys_count);
             filament_color_type->values.resize(phys_count);
             filament_map->values.resize(phys_count, 1);
+            filament_volume_map->values.resize(phys_count, nvtStandard);
             is_mixed_opt->values.resize(phys_count);
             if (mixed_comp_opt)       mixed_comp_opt->values.resize(phys_count);
             if (mixed_ratios_opt)     mixed_ratios_opt->values.resize(phys_count);
@@ -5447,6 +5448,9 @@ unsigned int PresetBundle::sync_ams_list(std::vector<std::pair<DynamicPrintConfi
             if (mixed_per_part_opt)   mixed_per_part_opt->values.push_back((unsigned char)snap.mixed_gradient_per_part);
         }
     }
+
+    // The final slot count includes any virtual filaments restored after AMS sync.
+    filament_volume_map->values.resize(this->filament_presets.size(), nvtStandard);
 
     // Update ams_multi_color_filment
     update_filament_multi_color();
@@ -5983,11 +5987,9 @@ DynamicPrintConfig PresetBundle::full_fff_config(bool apply_extruder, std::optio
     ConfigOptionInts* filament_volume_map_opt = out.option<ConfigOptionInts>("filament_volume_map");
     if (filament_maps_new.has_value())
         filament_maps = *filament_maps_new;
-    if (filament_volume_maps_new.has_value()) {
+    if (filament_volume_maps_new.has_value())
         filament_volume_maps = *filament_volume_maps_new;
-        out.option<ConfigOptionInts>("filament_volume_map", true)->values = filament_volume_maps;
-    }
-    else if (filament_volume_map_opt && filament_volume_map_opt->values.size() == num_filaments)
+    else if (filament_volume_map_opt)
         filament_volume_maps = filament_volume_map_opt->values;
     //in some middle state, they may be different
     if (filament_maps.size() != num_filaments) {
@@ -5996,9 +5998,8 @@ DynamicPrintConfig PresetBundle::full_fff_config(bool apply_extruder, std::optio
     else {
         assert(filament_maps.size() == num_filaments);
     }
-    if (filament_volume_maps.size() != num_filaments) {
-        filament_volume_maps.resize(num_filaments, nvtStandard);
-    }
+    filament_volume_maps.resize(num_filaments, nvtStandard);
+    out.option<ConfigOptionInts>("filament_volume_map", true)->values = filament_volume_maps;
 
     auto* extruder_diameter = dynamic_cast<const ConfigOptionFloats*>(out.option("nozzle_diameter"));
     // Collect the "compatible_printers_condition" and "inherits" values over all presets (print, filaments, printers) into a single vector.

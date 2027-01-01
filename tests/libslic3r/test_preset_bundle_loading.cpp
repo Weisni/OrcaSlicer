@@ -6407,8 +6407,16 @@ TEST_CASE("Published 3MF overrides each extruder slot on a similar multi-extrude
 // short, which crashed the filament combo; each loaded slot must instead fall back to its own colour.
 TEST_CASE("An empty AMS slot between loaded single-colour slots keeps every slot's colour", "[Preset][Bundle][AMS]")
 {
+    const bool mixed = GENERATE(false, true);
     PresetBundle bundle;
-    bundle.set_num_filaments(4u, std::string("#111111"));
+    bundle.set_num_filaments(mixed ? 5u : 4u, std::string("#111111"));
+    auto &flow = bundle.project_config.option<ConfigOptionInts>("filament_volume_map")->values;
+    flow[0] = nvtHighFlow;
+    if (mixed) {
+        bundle.project_config.option<ConfigOptionBools>("filament_is_mixed")->values[4] = true;
+        bundle.project_config.option<ConfigOptionStrings>("filament_mixed_components")->values[4] = "1,2";
+        bundle.project_config.option<ConfigOptionStrings>("filament_mixed_sublayer_ratios")->values[4] = "1,1";
+    }
     auto add_ams_slot = [&](int slot, const std::string& id, const std::string& colour, bool placeholder) {
         DynamicPrintConfig config;
         config.set_key_value("filament_id", new ConfigOptionStrings{id});
@@ -6428,17 +6436,34 @@ TEST_CASE("An empty AMS slot between loaded single-colour slots keeps every slot
     std::vector<std::pair<DynamicPrintConfig *,std::string>> unknowns;
     std::map<int, AMSMapInfo> maps;
     MergeFilamentInfo merge_info;
-    REQUIRE(bundle.sync_ams_list(unknowns, false, maps, true, merge_info, false) == 4);
+    const size_t slots = mixed ? 5u : 4u;
+    REQUIRE(bundle.sync_ams_list(unknowns, false, maps, true, merge_info, false) == slots);
+    REQUIRE(flow.size() == slots);
+    CHECK(flow.front() == nvtHighFlow);
+    CHECK(flow.back() == nvtStandard);
+    CHECK(bundle.is_mixed_filament(4) == mixed);
 
     const auto& colours = bundle.project_config.option<ConfigOptionStrings>("filament_colour")->values;
     const auto& multi   = bundle.project_config.option<ConfigOptionStrings>("filament_multi_colour")->values;
-    REQUIRE(colours.size() == 4);
+    REQUIRE(colours.size() == slots);
     REQUIRE(multi.size() == colours.size());
     CHECK(colours[0] == "#000000");
     CHECK(colours[1] == "#FF1E1E");
     CHECK(colours[3] == "#FFFFFF");
     for (size_t i = 0; i < colours.size(); ++i)
         CHECK(multi[i] == colours[i]);
+}
+
+TEST_CASE("The full configuration pads the nozzle flow map without changing existing slots", "[Preset][Bundle][AMS][Regression]")
+{
+    PresetBundle bundle;
+    bundle.set_num_filaments(3u, std::string("#111111"));
+    auto &flow = bundle.project_config.option<ConfigOptionInts>("filament_volume_map")->values;
+    flow = {nvtHighFlow};
+
+    const auto full = bundle.full_config();
+    CHECK(full.option<ConfigOptionInts>("filament_volume_map")->values == std::vector<int>{nvtHighFlow, nvtStandard, nvtStandard});
+    CHECK(flow == std::vector<int>{nvtHighFlow});
 }
 
 // A user preset carries its system parent's filament_id, so a slot holding one for the filament a

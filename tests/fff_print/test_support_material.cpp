@@ -24,6 +24,7 @@
 #include "libslic3r/Model.hpp"
 #include "libslic3r/libslic3r.h"
 #include "libslic3r/PrintConfig.hpp"
+#include "libslic3r/Slicing.hpp"
 #include <map>
 #include <math.h>
 #include <mutex>
@@ -458,6 +459,21 @@ TEST_CASE("An overhang sliced with support off reports that support is needed", 
 TEST_CASE("The no-check flag skips the support-needed check", "[SupportMaterial]")
 {
     CHECK(support_needed_statuses(true).empty());
+}
+
+TEST_CASE("A zero bottom support gap stays zero and a legacy negative value inherits the top gap", "[SupportMaterial][Regression]")
+{
+    const double bottom_gap = GENERATE(-1.0, 0.0, 0.4);
+    PrintConfig print_config;
+    print_config.independent_support_layer_height = true;
+    PrintObjectConfig object_config;
+    object_config.support_top_z_distance = 0.2;
+    object_config.support_bottom_z_distance = bottom_gap;
+    object_config.support_interface_bottom_layers = 2;
+
+    const auto params = SlicingParameters::create_from_config(print_config, object_config, 20., {0}, Vec3d::Ones());
+    CHECK_THAT(params.gap_object_support, Catch::Matchers::WithinAbs(bottom_gap < 0. ? 0.2 : bottom_gap, 1e-6));
+    CHECK(params.zero_gap_interface_bottom == (bottom_gap == 0.));
 }
 
 SCENARIO("Support layer Z honors contact distance", "[SupportMaterial]")
